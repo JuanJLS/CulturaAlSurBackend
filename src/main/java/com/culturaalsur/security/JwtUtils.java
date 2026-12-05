@@ -1,6 +1,7 @@
 package com.culturaalsur.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
@@ -46,6 +47,11 @@ public class JwtUtils {
         try {
             parseClaims(token);
             return true;
+        } catch (ExpiredJwtException ex) {
+            // Routine: the client kept an old token. The request is treated as
+            // anonymous and protected endpoints answer 401.
+            log.debug("Expired JWT token: {}", ex.getMessage());
+            return false;
         } catch (JwtException | IllegalArgumentException ex) {
             log.warn("Invalid JWT token: {}", ex.getMessage());
             return false;

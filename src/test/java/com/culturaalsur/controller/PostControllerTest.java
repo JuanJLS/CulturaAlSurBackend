@@ -245,14 +245,14 @@ class PostControllerTest {
     // ── PUT /api/posts/{id} ──────────────────────────────────────────────────────
 
     @Test
-    void updatePost_notAuthenticated_returns4xx() throws Exception {
+    void updatePost_notAuthenticated_returns401() throws Exception {
         String body = objectMapper.writeValueAsString(
                 new CreatePostRequest("Updated", "Body", "music", null, null));
 
         mockMvc.perform(put("/api/posts/1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
