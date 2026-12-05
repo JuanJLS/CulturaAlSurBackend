@@ -1,6 +1,7 @@
 package com.culturaalsur.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -16,6 +17,13 @@ public class CreatePostRequest {
 
     private String body;
 
+    // Optional — short summary for home cards.
+    @Size(max = 500)
+    private String abstractText;
+
+    // Optional — image for home cards (data URL or remote URL).
+    private String coverImageUrl;
+
     // Optional — defaults to "general" in the service if left blank.
     private String category;
 
@@ -23,4 +31,10 @@ public class CreatePostRequest {
     private String tag;
 
     private List<PostMediaDto> media;
+
+    /** Convenience constructor for requests without abstract or card image. */
+    public CreatePostRequest(String title, String body, String category, String tag,
+                             List<PostMediaDto> media) {
+        this(title, body, null, null, category, tag, media);
+    }
 }
