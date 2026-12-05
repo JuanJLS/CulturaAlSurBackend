@@ -220,6 +220,54 @@ class PostServiceTest {
         assertThat(postService.getPost(1L).getAuthorUsername()).isEqualTo("Anonymous");
     }
 
+    @Test
+    void getAllPosts_coverImageSet_usedAsCardImageWithAbstract() {
+        Post post = musicPost(author());
+        post.setAbstractText("Short summary");
+        post.setCoverImageUrl("https://example.com/cover.jpg");
+        post.getMedia().add(PostMedia.builder()
+                .post(post).url("https://example.com/body.jpg").mediaType("IMAGE").build());
+        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
+
+        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
+
+        assertThat(dto.getAbstractText()).isEqualTo("Short summary");
+        assertThat(dto.getFirstImageUrl()).isEqualTo("https://example.com/cover.jpg");
+    }
+
+    @Test
+    void getAllPosts_noCoverImage_fallsBackToFirstBodyImage() {
+        Post post = musicPost(author());
+        post.getMedia().add(PostMedia.builder()
+                .post(post).url("https://example.com/body.jpg").mediaType("IMAGE").build());
+        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
+
+        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
+
+        assertThat(dto.getAbstractText()).isNull();
+        assertThat(dto.getFirstImageUrl()).isEqualTo("https://example.com/body.jpg");
+    }
+
+    @Test
+    void createPost_withAbstractAndCover_storedOnPost_blankBecomesNull() {
+        when(userRepository.findByUsername("juanjls")).thenReturn(Optional.of(author()));
+        when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreatePostRequest req = new CreatePostRequest(
+                "Title", "Body", "  Summary  ", "https://example.com/cover.jpg", "general", null, null);
+        PostDetailDto dto = postService.createPost(req, "juanjls");
+
+        assertThat(dto.getAbstractText()).isEqualTo("Summary");
+        assertThat(dto.getCoverImageUrl()).isEqualTo("https://example.com/cover.jpg");
+
+        CreatePostRequest blank = new CreatePostRequest(
+                "Title", "Body", "   ", "", "general", null, null);
+        PostDetailDto blankDto = postService.createPost(blank, "juanjls");
+
+        assertThat(blankDto.getAbstractText()).isNull();
+        assertThat(blankDto.getCoverImageUrl()).isNull();
+    }
+
     // ── createPost ────────────────────────────────────────────────────────────────
 
     @Test

@@ -62,6 +62,8 @@ public class PostService {
         Post post = Post.builder()
                 .title(req.getTitle())
                 .body(req.getBody())
+                .abstractText(blankToNull(req.getAbstractText()))
+                .coverImageUrl(blankToNull(req.getCoverImageUrl()))
                 .category(req.getCategory() != null ? req.getCategory() : "general")
                 .tag(req.getTag())
                 .author(author)
@@ -96,6 +98,8 @@ public class PostService {
 
         post.setTitle(req.getTitle());
         post.setBody(req.getBody());
+        post.setAbstractText(blankToNull(req.getAbstractText()));
+        post.setCoverImageUrl(blankToNull(req.getCoverImageUrl()));
         post.setCategory(req.getCategory() != null ? req.getCategory() : "general");
         post.setTag(req.getTag());
 
@@ -122,16 +126,23 @@ public class PostService {
 
     // ---- Private mapping helpers ----
 
+    private static String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
     private PostSummaryDto toSummary(Post post) {
-        String firstImage = post.getMedia().stream()
-                .filter(m -> "IMAGE".equals(m.getMediaType()))
-                .findFirst()
-                .map(PostMedia::getUrl)
-                .orElse(null);
+        String firstImage = StringUtils.hasText(post.getCoverImageUrl())
+                ? post.getCoverImageUrl()
+                : post.getMedia().stream()
+                        .filter(m -> "IMAGE".equals(m.getMediaType()))
+                        .findFirst()
+                        .map(PostMedia::getUrl)
+                        .orElse(null);
 
         return PostSummaryDto.builder()
                 .id(post.getId())
                 .title(post.getTitle())
+                .abstractText(post.getAbstractText())
                 .category(post.getCategory())
                 .tag(post.getTag())
                 .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
@@ -147,6 +158,8 @@ public class PostService {
                 .id(post.getId())
                 .title(post.getTitle())
                 .body(post.getBody())
+                .abstractText(post.getAbstractText())
+                .coverImageUrl(post.getCoverImageUrl())
                 .category(post.getCategory())
                 .tag(post.getTag())
                 .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
