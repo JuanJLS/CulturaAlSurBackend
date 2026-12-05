@@ -8,8 +8,8 @@ spring:
     import: optional:file:./variables.env[.properties]
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/casbackend
-    username: admin
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/casbackend}
+    username: ${DB_USERNAME:admin}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
@@ -17,7 +17,8 @@ spring:
     hibernate:
       # Flyway owns the schema — Hibernate must only validate, never alter it.
       ddl-auto: validate
-    show-sql: true
+    # SQL logging is noisy and can leak data into logs; enable locally with SHOW_SQL=true.
+    show-sql: ${SHOW_SQL:false}
     # Disable open-in-view to avoid unintentional lazy queries during serialisation.
     open-in-view: false
     properties:
@@ -36,8 +37,32 @@ spring:
 # JWT settings — injected from variables.env (JWT_SECRET).
 jwt:
   secret: ${JWT_SECRET}
-  expiration-ms: 86400000   # 24 hours
+  # Tokens live in the browser's localStorage, so keep them short-lived.
+  expiration-ms: ${JWT_EXPIRATION_MS:28800000}   # 8 hours
 
-# CORS — defaults to the Angular dev server; override via CORS_ALLOWED_ORIGIN in prod.
+# Never echo exception messages or stack traces back to API clients.
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+    include-exception: false
+
+# Swagger UI / OpenAPI docs — off unless SWAGGER_ENABLED=true (e.g. in variables.env locally).
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+
+security:
+  login:
+    max-attempts: 5        # failed logins per username or IP...
+    lockout-minutes: 15    # ...before further attempts are refused for this long
+  # Largest accepted request body. Posts embed images as data URLs, hence the headroom.
+  max-request-bytes: ${MAX_REQUEST_BYTES:20971520}   # 20 MB
+
+# CORS — defaults to the Angular dev server; override via CORS_ALLOWED_ORIGIN in prod
+# (comma-separated for several origins, e.g. https://culturaalsur.com,https://www.culturaalsur.com).
 cors:
   allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:4200}
