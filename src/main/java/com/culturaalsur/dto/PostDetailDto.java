@@ -17,6 +17,8 @@ public class PostDetailDto {
     private Long id;
     private String title;
     private String body;
+    private String abstractText;
+    private String coverImageUrl;
     private String category;
     private String tag;
     private String createdAt;        // ISO-8601 string, formatted in PostService
