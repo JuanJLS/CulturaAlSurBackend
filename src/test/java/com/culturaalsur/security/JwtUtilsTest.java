@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class JwtUtilsTest {
 
@@ -15,11 +16,44 @@ class JwtUtilsTest {
 
     private JwtUtils jwtUtils;
 
+    private static JwtUtils newJwtUtils(String secret, long expirationMs) {
+        JwtUtils utils = new JwtUtils();
+        ReflectionTestUtils.setField(utils, "jwtSecret", secret);
+        ReflectionTestUtils.setField(utils, "expirationMs", expirationMs);
+        utils.init();
+        return utils;
+    }
+
     @BeforeEach
     void setUp() {
-        jwtUtils = new JwtUtils();
-        ReflectionTestUtils.setField(jwtUtils, "jwtSecret", SECRET);
-        ReflectionTestUtils.setField(jwtUtils, "expirationMs", EXPIRATION_MS);
+        jwtUtils = newJwtUtils(SECRET, EXPIRATION_MS);
+    }
+
+    // ── init (secret validation) ─────────────────────────────────────────────────
+
+    @Test
+    void init_shortSecret_isRejected() {
+        // "c2hvcnQ=" decodes to "short" (5 bytes) — far below 256 bits
+        assertThatThrownBy(() -> newJwtUtils("c2hvcnQ=", EXPIRATION_MS))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void init_blankSecret_isRejected() {
+        assertThatThrownBy(() -> newJwtUtils("", EXPIRATION_MS))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void validateToken_tokenWithoutIssuer_returnsFalse() {
+        javax.crypto.SecretKey key = io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                io.jsonwebtoken.io.Decoders.BASE64.decode(SECRET));
+        String noIssuer = io.jsonwebtoken.Jwts.builder()
+                .subject("juanjls")
+                .expiration(new java.util.Date(System.currentTimeMillis() + EXPIRATION_MS))
+                .signWith(key)
+                .compact();
+        assertThat(jwtUtils.validateToken(noIssuer)).isFalse();
     }
 
     // ── generateToken ────────────────────────────────────────────────────────────
@@ -66,9 +100,7 @@ class JwtUtilsTest {
     @Test
     void validateToken_expiredToken_returnsFalse() {
         // Build a token that expired before it was created (negative expiry)
-        JwtUtils shortLived = new JwtUtils();
-        ReflectionTestUtils.setField(shortLived, "jwtSecret", SECRET);
-        ReflectionTestUtils.setField(shortLived, "expirationMs", -1000L);
+        JwtUtils shortLived = newJwtUtils(SECRET, -1000L);
         String expired = shortLived.generateToken("juanjls");
 
         assertThat(jwtUtils.validateToken(expired)).isFalse();
@@ -78,9 +110,7 @@ class JwtUtilsTest {
     void validateToken_tokenSignedWithDifferentSecret_returnsFalse() {
         String otherSecret =
                 "b3RoZXJTZWNyZXRLZXlGb3JUZXN0aW5nT25seVhYWFhYWFg=";
-        JwtUtils other = new JwtUtils();
-        ReflectionTestUtils.setField(other, "jwtSecret", otherSecret);
-        ReflectionTestUtils.setField(other, "expirationMs", EXPIRATION_MS);
+        JwtUtils other = newJwtUtils(otherSecret, EXPIRATION_MS);
         String foreignToken = other.generateToken("juanjls");
 
         assertThat(jwtUtils.validateToken(foreignToken)).isFalse();

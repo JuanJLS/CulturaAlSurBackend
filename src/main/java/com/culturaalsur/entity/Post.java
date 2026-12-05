@@ -28,6 +28,14 @@ public class Post {
     @Column(columnDefinition = "TEXT")
     private String body;
 
+    // Optional short summary shown on home cards ("abstract" is a Java keyword).
+    @Column(name = "abstract_text", length = 500)
+    private String abstractText;
+
+    // Optional image shown on home cards; falls back to the first body image.
+    @Column(name = "cover_image_url", columnDefinition = "TEXT")
+    private String coverImageUrl;
+
     @Column(length = 50)
     @Builder.Default
     private String category = "general";

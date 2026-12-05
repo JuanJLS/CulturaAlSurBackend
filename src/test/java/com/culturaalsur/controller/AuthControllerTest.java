@@ -21,6 +21,7 @@ import org.springframework.web.context.WebApplicationContext;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -134,5 +135,34 @@ class AuthControllerTest {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void login_tooManyFailures_returns429EvenWithCorrectPassword() throws Exception {
+        when(authenticationManager.authenticate(any()))
+                .thenThrow(new BadCredentialsException("Invalid credentials"));
+        String bad = objectMapper.writeValueAsString(
+                new LoginRequest("bruteforce-target", "guess"));
+
+        // Own IP so the lockout cannot leak into the other tests in this context.
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/auth/login")
+                            .with(r -> { r.setRemoteAddr("10.9.9.9"); return r; })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(bad))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        // Even a correct password is refused while locked out.
+        UsernamePasswordAuthenticationToken authResult =
+                new UsernamePasswordAuthenticationToken(
+                        "bruteforce-target", null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        doReturn(authResult).when(authenticationManager).authenticate(any());
+
+        mockMvc.perform(post("/api/auth/login")
+                        .with(r -> { r.setRemoteAddr("10.9.9.9"); return r; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(bad))
+                .andExpect(status().isTooManyRequests());
     }
 }
