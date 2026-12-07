@@ -14,10 +14,11 @@ import lombok.NoArgsConstructor;
 public class PostSummaryDto {
     private Long id;
     private String title;
+    private String abstractText;
     private String category;         // drives ngClass on the Angular card
     private String tag;
     private String createdAt;        // ISO-8601 string, formatted in PostService
     private String authorUsername;
-    private String firstImageUrl;
+    private String firstImageUrl;    // cover image if set, else first body image
     private int commentCount;
 }

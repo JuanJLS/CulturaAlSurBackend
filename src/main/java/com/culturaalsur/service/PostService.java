@@ -62,6 +62,8 @@ public class PostService {
         Post post = Post.builder()
                 .title(req.getTitle())
                 .body(req.getBody())
+                .abstractText(blankToNull(req.getAbstractText()))
+                .coverImageUrl(blankToNull(req.getCoverImageUrl()))
                 .category(req.getCategory() != null ? req.getCategory() : "general")
                 .tag(req.getTag())
                 .author(author)
@@ -74,6 +76,9 @@ public class PostService {
                         .url(m.getUrl())
                         .mediaType(m.getMediaType())
                         .position(m.getPosition())
+                        .sizeHint(m.getSizeHint() != null ? m.getSizeHint() : "large")
+                        .align(m.getAlign())
+                        .caption(m.getCaption())
                         .build();
                 post.getMedia().add(media);
             });
@@ -85,18 +90,59 @@ public class PostService {
         return toDetail(postRepository.save(post));
     }
 
+    @Transactional
+    public PostDetailDto updatePost(Long id, CreatePostRequest req) {
+        Post post = postRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Post not found with id: " + id));
+
+        post.setTitle(req.getTitle());
+        post.setBody(req.getBody());
+        post.setAbstractText(blankToNull(req.getAbstractText()));
+        post.setCoverImageUrl(blankToNull(req.getCoverImageUrl()));
+        post.setCategory(req.getCategory() != null ? req.getCategory() : "general");
+        post.setTag(req.getTag());
+
+        post.getMedia().clear();
+
+        if (req.getMedia() != null) {
+            req.getMedia().forEach(m -> {
+                PostMedia media = PostMedia.builder()
+                        .post(post)
+                        .url(m.getUrl())
+                        .mediaType(m.getMediaType())
+                        .position(m.getPosition())
+                        .sizeHint(m.getSizeHint() != null ? m.getSizeHint() : "large")
+                        .align(m.getAlign())
+                        .caption(m.getCaption())
+                        .build();
+                post.getMedia().add(media);
+            });
+        }
+
+        log.info("Updating post '{}' (id={})", post.getTitle(), id);
+        return toDetail(postRepository.save(post));
+    }
+
     // ---- Private mapping helpers ----
 
+    private static String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
     private PostSummaryDto toSummary(Post post) {
-        String firstImage = post.getMedia().stream()
-                .filter(m -> "IMAGE".equals(m.getMediaType()))
-                .findFirst()
-                .map(PostMedia::getUrl)
-                .orElse(null);
+        String firstImage = StringUtils.hasText(post.getCoverImageUrl())
+                ? post.getCoverImageUrl()
+                : post.getMedia().stream()
+                        .filter(m -> "IMAGE".equals(m.getMediaType()))
+                        .findFirst()
+                        .map(PostMedia::getUrl)
+                        .orElse(null);
 
         return PostSummaryDto.builder()
                 .id(post.getId())
                 .title(post.getTitle())
+                .abstractText(post.getAbstractText())
                 .category(post.getCategory())
                 .tag(post.getTag())
                 .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
@@ -112,6 +158,8 @@ public class PostService {
                 .id(post.getId())
                 .title(post.getTitle())
                 .body(post.getBody())
+                .abstractText(post.getAbstractText())
+                .coverImageUrl(post.getCoverImageUrl())
                 .category(post.getCategory())
                 .tag(post.getTag())
                 .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
@@ -128,6 +176,8 @@ public class PostService {
                 .mediaType(m.getMediaType())
                 .position(m.getPosition())
                 .sizeHint(m.getSizeHint())
+                .align(m.getAlign())
+                .caption(m.getCaption())
                 .build();
     }
 
