@@ -3,6 +3,8 @@ package com.culturaalsur.controller;
 import com.culturaalsur.dto.LoginRequest;
 import com.culturaalsur.dto.LoginResponse;
 import com.culturaalsur.security.JwtUtils;
+import com.culturaalsur.security.LoginAttemptService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -35,13 +37,21 @@ public class AuthController {
 
     private final AuthenticationManager authenticationManager;
     private final JwtUtils jwtUtils;
+    private final LoginAttemptService loginAttemptService;
 
     @PostMapping("/login")
-    public ResponseEntity<LoginResponse> login(@RequestBody @Valid LoginRequest request) {
+    public ResponseEntity<LoginResponse> login(@RequestBody @Valid LoginRequest request,
+                                               HttpServletRequest httpRequest) {
+        // getRemoteAddr(), not X-Forwarded-For: a client can set that header to anything.
+        String ip = httpRequest.getRemoteAddr();
+        if (loginAttemptService.isBlocked(request.getUsername(), ip)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
+        }
         try {
             Authentication auth = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword())
             );
+            loginAttemptService.loginSucceeded(request.getUsername(), ip);
             String token = jwtUtils.generateToken(auth.getName());
             String role = auth.getAuthorities().stream()
                     .findFirst()
@@ -49,6 +59,7 @@ public class AuthController {
                     .orElse("ROLE_USER");
             return ResponseEntity.ok(new LoginResponse(token, auth.getName(), role));
         } catch (AuthenticationException ex) {
+            loginAttemptService.loginFailed(request.getUsername(), ip);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
     }

@@ -5,6 +5,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 @Entity
 @Data
@@ -25,6 +26,7 @@ public class AppUser {
     private String email;
 
     @Column(nullable = false)
+    @ToString.Exclude   // keep the hash out of logs
     private String password;
 
     @Column(nullable = false)
