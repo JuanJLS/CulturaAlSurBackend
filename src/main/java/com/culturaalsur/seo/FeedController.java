@@ -1,5 +1,7 @@
 package com.culturaalsur.seo;
 
+import com.culturaalsur.util.PlainText;
+
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.SiteSection;
 import com.culturaalsur.repository.PostRepository;
@@ -132,22 +134,11 @@ public class FeedController {
 
     /** The abstract, or the start of the body as plain text. */
     static String description(Post p) {
-        String text = StringUtils.hasText(p.getAbstractText()) ? p.getAbstractText() : plainText(p.getBody());
+        String text = StringUtils.hasText(p.getAbstractText()) ? p.getAbstractText() : PlainText.of(p.getBody());
         if (text.length() <= DESCRIPTION_LENGTH) return text;
         String cut = text.substring(0, DESCRIPTION_LENGTH);
         int space = cut.lastIndexOf(' ');
         return (space > DESCRIPTION_LENGTH / 2 ? cut.substring(0, space) : cut) + "…";
-    }
-
-    /** Strips tags and legacy [[img:N]] markers from a stored post body. */
-    static String plainText(String html) {
-        if (html == null) return "";
-        return html.replaceAll("(?s)<figure.*?</figure>", " ")
-                .replaceAll("<[^>]+>", " ")
-                .replaceAll("\\[\\[img:\\d+]]", " ")
-                .replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
-                .replaceAll("\\s+", " ").trim();
     }
 
     /** Escapes text for XML content and attribute values; drops characters XML 1.0 forbids. */

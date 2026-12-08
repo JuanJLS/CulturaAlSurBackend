@@ -24,6 +24,7 @@ public class PostDetailDto {
     private String tag;
     private String createdAt;        // ISO-8601 string, formatted in PostService
     private String authorUsername;
+    private int readingMinutes;      // estimated reading time
     private List<PostMediaDto> media;
     private List<CommentDto> comments;
 }

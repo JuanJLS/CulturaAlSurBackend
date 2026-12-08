@@ -3,12 +3,14 @@ package com.culturaalsur.service;
 import com.culturaalsur.dto.*;
 import com.culturaalsur.entity.AppUser;
 import com.culturaalsur.entity.Comment;
+import com.culturaalsur.entity.CommentStatus;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
 import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
+import com.culturaalsur.util.PlainText;
 import com.culturaalsur.util.Slugs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +25,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,11 +56,23 @@ public class PostService {
      */
     @Transactional(readOnly = true)
     public PageDto<PostSummaryDto> getPosts(String category, String tag, int page, int size) {
+        return getPosts(category, tag, null, page, size);
+    }
+
+    /**
+     * As {@link #getPosts(String, String, int, int)}, or, when {@code query} has
+     * text, the posts whose title or abstract contain it (case-insensitive);
+     * a search ignores the category and tag filters.
+     */
+    @Transactional(readOnly = true)
+    public PageDto<PostSummaryDto> getPosts(String category, String tag, String query, int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(page, 0),
                 Math.clamp(size, 1, MAX_PAGE_SIZE), NEWEST_FIRST);
 
         Page<Post> posts;
-        if (StringUtils.hasText(category)) {
+        if (StringUtils.hasText(query)) {
+            posts = postRepository.search(likePattern(query), pageable);
+        } else if (StringUtils.hasText(category)) {
             posts = postRepository.findByCategory(category, pageable);
         } else if (StringUtils.hasText(tag)) {
             posts = postRepository.findByTag(tag, pageable);
@@ -64,7 +80,52 @@ public class PostService {
             posts = postRepository.findAllBy(pageable);
         }
 
-        List<Long> ids = posts.getContent().stream().map(Post::getId).toList();
+        return new PageDto<>(toSummaries(posts.getContent()), posts.getNumber(), posts.getSize(),
+                posts.getTotalElements(), posts.getTotalPages());
+    }
+
+    /** Longest search text used; anything after it is ignored. */
+    static final int MAX_QUERY_LENGTH = 100;
+
+    /**
+     * "%text%" for PostRepository.search: lower-case, accents folded as the query
+     * folds the columns, and LIKE's own wildcards escaped ('!' is the escape).
+     */
+    static String likePattern(String query) {
+        String q = query.trim().toLowerCase();
+        if (q.length() > MAX_QUERY_LENGTH) q = q.substring(0, MAX_QUERY_LENGTH);
+        StringBuilder folded = new StringBuilder(q.length());
+        for (char c : q.toCharArray()) {
+            int i = PostRepository.ACCENTED.indexOf(c);
+            folded.append(i >= 0 ? PostRepository.FOLDED.charAt(i) : c);
+        }
+        q = folded.toString();
+        return "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    /**
+     * Up to {@code limit} other posts to read next: the newest in the same
+     * section, topped up with the newest posts overall when the section is small.
+     */
+    @Transactional(readOnly = true)
+    public List<PostSummaryDto> getRelated(Long postId, int limit) {
+        Post post = postRepository.findById(postId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
+        int max = Math.clamp(limit, 1, 6);
+        List<Post> related = new ArrayList<>(postRepository.findByCategoryAndIdNot(
+                post.getCategory(), postId, PageRequest.of(0, max, NEWEST_FIRST)));
+        if (related.size() < max) {
+            List<Long> exclude = new ArrayList<>(related.stream().map(Post::getId).toList());
+            exclude.add(postId);
+            related.addAll(postRepository.findByIdNotIn(exclude,
+                    PageRequest.of(0, max - related.size(), NEWEST_FIRST)));
+        }
+        return toSummaries(related);
+    }
+
+    /** Summaries of these posts, with first images and comment counts loaded in one query each. */
+    private List<PostSummaryDto> toSummaries(List<Post> posts) {
+        List<Long> ids = posts.stream().map(Post::getId).toList();
         Map<Long, String> firstImages = new HashMap<>();
         Map<Long, Long> commentCounts = new HashMap<>();
         if (!ids.isEmpty()) {
@@ -75,13 +136,10 @@ public class PostService {
                 commentCounts.put((Long) row[0], (Long) row[1]);
             }
         }
-
-        List<PostSummaryDto> items = posts.getContent().stream()
+        return posts.stream()
                 .map(p -> toSummary(p, firstImages.get(p.getId()),
                         commentCounts.getOrDefault(p.getId(), 0L).intValue()))
                 .toList();
-        return new PageDto<>(items, posts.getNumber(), posts.getSize(),
-                posts.getTotalElements(), posts.getTotalPages());
     }
 
     @Transactional(readOnly = true)
@@ -204,6 +262,7 @@ public class PostService {
                         ? post.getAuthor().getUsername() : "Anonymous")
                 .firstImageUrl(cardImage)
                 .commentCount(commentCount)
+                .readingMinutes(PlainText.readingMinutes(post.getBody()))
                 .build();
     }
 
@@ -221,7 +280,12 @@ public class PostService {
                 .authorUsername(post.getAuthor() != null
                         ? post.getAuthor().getUsername() : "Anonymous")
                 .media(post.getMedia().stream().map(this::toMediaDto).toList())
-                .comments(post.getComments().stream().map(this::toCommentDto).toList())
+                .readingMinutes(PlainText.readingMinutes(post.getBody()))
+                .comments(post.getComments().stream()
+                        .filter(c -> c.getStatus() == CommentStatus.APPROVED)
+                        .sorted(Comparator.comparing(Comment::getCreatedAt,
+                                Comparator.nullsLast(Comparator.naturalOrder())))
+                        .map(this::toCommentDto).toList())
                 .build();
     }
 
@@ -240,9 +304,9 @@ public class PostService {
         return CommentDto.builder()
                 .id(c.getId())
                 .content(c.getContent())
-                .createdAt(String.valueOf(c.getCreatedAt()))
-                .authorUsername(c.getAuthor() != null
-                        ? c.getAuthor().getUsername() : "Anonymous")
+                .createdAt(c.getCreatedAt() != null ? c.getCreatedAt().format(ISO) : null)
+                .authorUsername(c.displayName())
+                .status(c.getStatus().name())
                 .build();
     }
 }

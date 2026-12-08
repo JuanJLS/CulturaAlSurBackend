@@ -55,6 +55,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/sections", "/api/sections/**").permitAll()
                         // Uploaded images (public, immutable files)
                         .requestMatchers(HttpMethod.GET, "/media/**").permitAll()
+                        // Comments: readers may comment without an account (moderated;
+                        // rate-limited in PostController)
+                        .requestMatchers(HttpMethod.POST, "/api/posts/*/comments").permitAll()
                         // Sitemap, RSS feed and robots.txt for search engines and feed readers
                         .requestMatchers(HttpMethod.GET, "/sitemap.xml", "/rss.xml", "/robots.txt").permitAll()
                         // Spring's error page: a 404/400 thrown by a public endpoint is

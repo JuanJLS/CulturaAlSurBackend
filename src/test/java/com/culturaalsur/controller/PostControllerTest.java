@@ -1,6 +1,8 @@
 package com.culturaalsur.controller;
 
 import com.culturaalsur.dto.*;
+import com.culturaalsur.entity.CommentStatus;
+import com.culturaalsur.service.CommentRateLimiter;
 import com.culturaalsur.service.CommentService;
 import com.culturaalsur.service.PostService;
 import tools.jackson.databind.ObjectMapper;
@@ -45,6 +47,9 @@ class PostControllerTest {
     @MockitoBean
     private CommentService commentService;
 
+    @MockitoBean
+    private CommentRateLimiter commentRateLimiter;
+
     @Autowired
     private FilterRegistrationBean<ShallowEtagHeaderFilter> etagFilter;
 
@@ -81,7 +86,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_noFilter_returns200WithPage() throws Exception {
-        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+        when(postService.getPosts(isNull(), isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts"))
                 .andExpect(status().isOk())
@@ -94,7 +99,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_passesPageAndSize() throws Exception {
-        when(postService.getPosts(isNull(), isNull(), eq(2), eq(5))).thenReturn(page(List.of()));
+        when(postService.getPosts(isNull(), isNull(), isNull(), eq(2), eq(5))).thenReturn(page(List.of()));
 
         mockMvc.perform(get("/api/posts").param("page", "2").param("size", "5"))
                 .andExpect(status().isOk());
@@ -102,7 +107,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_filterByCategory_returns200() throws Exception {
-        when(postService.getPosts(eq("music"), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+        when(postService.getPosts(eq("music"), isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts").param("category", "music"))
                 .andExpect(status().isOk())
@@ -111,7 +116,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_filterByTag_returns200() throws Exception {
-        when(postService.getPosts(isNull(), eq("featured"), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+        when(postService.getPosts(isNull(), eq("featured"), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts").param("tag", "featured"))
                 .andExpect(status().isOk())
@@ -120,7 +125,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_empty_returns200WithEmptyItems() throws Exception {
-        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of()));
+        when(postService.getPosts(isNull(), isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of()));
 
         mockMvc.perform(get("/api/posts"))
                 .andExpect(status().isOk())
@@ -129,7 +134,7 @@ class PostControllerTest {
 
     @Test
     void getPosts_isRevalidatedWithEtag_and304WhenUnchanged() throws Exception {
-        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+        when(postService.getPosts(isNull(), isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         // MockMvc only runs servlet filters it is given: add the app's ETag filter.
         MockMvc withEtags = MockMvcBuilders.webAppContextSetup(context)
@@ -193,13 +198,85 @@ class PostControllerTest {
     // ── POST /api/posts/{id}/comments ────────────────────────────────────────────
 
     @Test
-    void addComment_notAuthenticated_returns4xx() throws Exception {
-        String body = objectMapper.writeValueAsString(new CreateCommentRequest("Hello"));
+    void addComment_reader_returns201AndPassesNoUsername() throws Exception {
+        when(commentRateLimiter.tryAcquire(anyString())).thenReturn(true);
+        when(commentService.addComment(eq(1L), any(CreateCommentRequest.class), isNull()))
+                .thenReturn(commentDto);
+        String body = objectMapper.writeValueAsString(
+                new CreateCommentRequest("Hello", "Ana", null, null));
 
         mockMvc.perform(post("/api/posts/1/comments")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().is4xxClientError());
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void addComment_readerOverRateLimit_returns429() throws Exception {
+        when(commentRateLimiter.tryAcquire(anyString())).thenReturn(false);
+        String body = objectMapper.writeValueAsString(
+                new CreateCommentRequest("Hello", "Ana", null, null));
+
+        mockMvc.perform(post("/api/posts/1/comments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void addComment_invalidEmail_returns400() throws Exception {
+        when(commentRateLimiter.tryAcquire(anyString())).thenReturn(true);
+        String body = objectMapper.writeValueAsString(
+                new CreateCommentRequest("Hello", "Ana", "not-an-email", null));
+
+        mockMvc.perform(post("/api/posts/1/comments")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void getPosts_search_passesQuery() throws Exception {
+        when(postService.getPosts(isNull(), isNull(), eq("cine"), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+
+        mockMvc.perform(get("/api/posts").param("q", "cine"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(1));
+    }
+
+    @Test
+    void getRelated_returns200() throws Exception {
+        when(postService.getRelated(1L, 3)).thenReturn(List.of(summaryDto));
+
+        mockMvc.perform(get("/api/posts/1/related"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(1));
+    }
+
+    // ── /api/admin/comments ─────────────────────────────────────────────────────
+
+    @Test
+    void moderation_anonymous_returns401() throws Exception {
+        mockMvc.perform(get("/api/admin/comments")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(username = "juanjls")
+    void moderation_nonAdmin_returns403() throws Exception {
+        mockMvc.perform(get("/api/admin/comments")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void moderation_admin_canApprove() throws Exception {
+        when(commentService.setStatus(5L, CommentStatus.APPROVED)).thenReturn(new AdminCommentDto(
+                5L, "Hi", null, "Ana", null, false, "APPROVED", 1L, "A post", "a-post"));
+
+        mockMvc.perform(put("/api/admin/comments/5/status")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
     }
 
     @Test

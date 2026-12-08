@@ -22,4 +22,5 @@ public class PostSummaryDto {
     private String authorUsername;
     private String firstImageUrl;    // cover image if set, else first body image
     private int commentCount;
+    private int readingMinutes;      // estimated reading time
 }

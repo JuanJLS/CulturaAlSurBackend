@@ -6,6 +6,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Collection;
 
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +25,27 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @EntityGraph(attributePaths = "author")
     Page<Post> findByTag(String tag, Pageable pageable);
+
+    /** Accented letters folded by {@link #search}, and what each becomes (same positions). */
+    String ACCENTED = "áàäâãéèëêíìïîóòöôõúùüûñç";
+    String FOLDED   = "aaaaaeeeeiiiiooooouuuunc";
+
+    /**
+     * Posts whose title or abstract contain the pattern, ignoring case and
+     * accents ("imagenes" finds "Imágenes"). {@code pattern} must be lower-case,
+     * accent-folded the same way and '!'-escaped (PostService.likePattern).
+     */
+    @EntityGraph(attributePaths = "author")
+    @Query("select p from Post p where"
+            + " translate(lower(p.title), '" + ACCENTED + "', '" + FOLDED + "') like :pattern escape '!'"
+            + " or translate(lower(p.abstractText), '" + ACCENTED + "', '" + FOLDED + "') like :pattern escape '!'")
+    Page<Post> search(@Param("pattern") String pattern, Pageable pageable);
+
+    @EntityGraph(attributePaths = "author")
+    List<Post> findByCategoryAndIdNot(String category, Long id, Pageable pageable);
+
+    @EntityGraph(attributePaths = "author")
+    List<Post> findByIdNotIn(Collection<Long> ids, Pageable pageable);
 
     Optional<Post> findBySlug(String slug);
 

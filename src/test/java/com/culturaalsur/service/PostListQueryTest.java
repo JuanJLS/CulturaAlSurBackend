@@ -4,6 +4,7 @@ import com.culturaalsur.dto.PageDto;
 import com.culturaalsur.dto.PostSummaryDto;
 import com.culturaalsur.entity.AppUser;
 import com.culturaalsur.entity.Comment;
+import com.culturaalsur.entity.CommentStatus;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
@@ -132,8 +133,10 @@ class PostListQueryTest {
     @Test
     void commentCounts_andAnonymousAuthor() {
         Post commented = post("Commented", "x", 1);
-        commentRepository.save(Comment.builder().content("a").post(commented).author(author).build());
-        commentRepository.save(Comment.builder().content("b").post(commented).author(author).build());
+        commentRepository.save(Comment.builder().content("a").post(commented).author(author).status(CommentStatus.APPROVED).build());
+        commentRepository.save(Comment.builder().content("b").post(commented).author(author).status(CommentStatus.APPROVED).build());
+        // Awaiting moderation: not counted
+        commentRepository.save(Comment.builder().content("p").post(commented).authorName("Ana").build());
         postRepository.save(Post.builder().title("Anon").category("x").createdAt(base).build());
         flushAndClear();
 
@@ -149,7 +152,7 @@ class PostListQueryTest {
         for (int i = 0; i < 8; i++) {
             Post p = post("P" + i, "music", i);
             image(p, "/media/p" + i + ".jpg", 0);
-            commentRepository.save(Comment.builder().content("c").post(p).author(author).build());
+            commentRepository.save(Comment.builder().content("c").post(p).author(author).status(CommentStatus.APPROVED).build());
         }
         flushAndClear();
 
@@ -162,5 +165,58 @@ class PostListQueryTest {
         // posts+authors, count, image URLs, comment counts
         assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(4);
         stats.setStatisticsEnabled(false);
+    }
+
+    // ── Search and related posts ─────────────────────────────────────────────────
+
+    @Test
+    void search_matchesTitleOrAbstract_caseInsensitive() {
+        post("Cine de verano", "film", 1);
+        Post p = post("Otra cosa", "music", 2);
+        p.setAbstractText("Un repaso al CINE independiente");
+        postRepository.save(p);
+        post("Nada que ver", "music", 3);
+        flushAndClear();
+
+        PageDto<PostSummaryDto> result = postService.getPosts(null, null, "cine", 0, 12);
+
+        assertThat(result.items()).extracting(PostSummaryDto::getTitle)
+                .containsExactly("Otra cosa", "Cine de verano");
+    }
+
+    @Test
+    void search_ignoresAccents_bothWays() {
+        post("Test Imágenes", "film", 1);
+        post("Cancion de cuna", "music", 2);
+        flushAndClear();
+
+        assertThat(postService.getPosts(null, null, "imagenes", 0, 12).items())
+                .extracting(PostSummaryDto::getTitle).containsExactly("Test Imágenes");
+        assertThat(postService.getPosts(null, null, "CANCIÓN", 0, 12).items())
+                .extracting(PostSummaryDto::getTitle).containsExactly("Cancion de cuna");
+    }
+
+    @Test
+    void search_treatsLikeWildcardsLiterally() {
+        post("100% vinilo", "music", 1);
+        post("1000 discos", "music", 2);
+        flushAndClear();
+
+        assertThat(postService.getPosts(null, null, "100%", 0, 12).items())
+                .extracting(PostSummaryDto::getTitle).containsExactly("100% vinilo");
+        assertThat(postService.getPosts(null, null, "_", 0, 12).items()).isEmpty();
+    }
+
+    @Test
+    void related_prefersSameSection_thenNewestOverall() {
+        Post current = post("Current", "music", 1);
+        post("Music old", "music", 2);
+        post("Music new", "music", 3);
+        post("Film newest", "film", 9);
+        post("Film older", "film", 8);
+        flushAndClear();
+
+        assertThat(postService.getRelated(current.getId(), 3)).extracting(PostSummaryDto::getTitle)
+                .containsExactly("Music new", "Music old", "Film newest");
     }
 }
