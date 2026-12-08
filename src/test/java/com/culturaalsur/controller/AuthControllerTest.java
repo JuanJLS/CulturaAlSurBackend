@@ -163,6 +163,7 @@ class AuthControllerTest {
                         .with(r -> { r.setRemoteAddr("10.9.9.9"); return r; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(bad))
-                .andExpect(status().isTooManyRequests());
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"));
     }
 }

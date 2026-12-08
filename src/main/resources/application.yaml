@@ -29,10 +29,13 @@ spring:
   flyway:
     locations: classpath:db/migration
     baseline-on-migrate: false
-    # V2 was edited after it was first applied (typo fix).
-    # Checksum validation is off; V3 handles the column rename at the DB level.
-    validate-on-migrate: false
-    out-of-order: true
+    # Startup fails if an applied migration file was edited afterwards, so the
+    # schema can never silently drift from the files. Never edit an applied
+    # migration: add a new V<n>__*.sql instead. (V2–V4 and V8 were edited in the
+    # past; their recorded checksums were realigned with `flyway repair` on
+    # 2026-12-08 after confirming a fresh migrate yields the same schema.)
+    validate-on-migrate: true
+    out-of-order: false
 
 # JWT settings — injected from variables.env (JWT_SECRET).
 jwt:
@@ -57,8 +60,12 @@ springdoc:
 
 security:
   login:
-    max-attempts: 5        # failed logins per username or IP...
-    lockout-minutes: 15    # ...before further attempts are refused for this long
+    # Failed logins allowed inside the lockout window before further attempts are refused.
+    max-attempts: 5        # per username + IP (one client guessing one account)
+    ip-max-attempts: 20    # per IP, across all usernames
+    user-max-attempts: 50  # per username, across all IPs (not applied to the user's trusted IPs)
+    lockout-minutes: 15
+    trusted-days: 30       # an IP that logged in successfully stays exempt from the per-username limit this long
   # Largest accepted request body. Posts embed images as data URLs, hence the headroom.
   max-request-bytes: ${MAX_REQUEST_BYTES:20971520}   # 20 MB
 

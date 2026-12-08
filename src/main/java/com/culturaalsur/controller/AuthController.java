@@ -7,6 +7,7 @@ import com.culturaalsur.security.LoginAttemptService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -18,6 +19,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Duration;
 
 /**
  * Authentication endpoints — accessible without a token.
@@ -44,8 +47,13 @@ public class AuthController {
                                                HttpServletRequest httpRequest) {
         // getRemoteAddr(), not X-Forwarded-For: a client can set that header to anything.
         String ip = httpRequest.getRemoteAddr();
-        if (loginAttemptService.isBlocked(request.getUsername(), ip)) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
+        Duration wait = loginAttemptService.retryAfter(request.getUsername(), ip);
+        if (!wait.isZero()) {
+            // Round up so a client honouring Retry-After never retries too early.
+            long seconds = Math.max(1, (wait.toMillis() + 999) / 1000);
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))
+                    .build();
         }
         try {
             Authentication auth = authenticationManager.authenticate(
