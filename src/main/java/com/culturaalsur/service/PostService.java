@@ -6,11 +6,13 @@ import com.culturaalsur.entity.Comment;
 import com.culturaalsur.entity.CommentStatus;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostMedia;
+import com.culturaalsur.entity.PostStatus;
 import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
 import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
 import com.culturaalsur.util.PlainText;
+import com.culturaalsur.util.PostHtmlSanitizer;
 import com.culturaalsur.util.Slugs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -24,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.format.DateTimeFormatter;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -36,8 +38,6 @@ import java.util.Map;
 @Slf4j
 public class PostService {
 
-    private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
-
     private final PostRepository postRepository;
     private final AppUserRepository userRepository;
     private final PostMediaRepository postMediaRepository;
@@ -46,7 +46,12 @@ public class PostService {
     /** Largest page the list endpoint serves, whatever the client asks for. */
     public static final int MAX_PAGE_SIZE = 50;
 
+    /** Reader-facing order: most recently published first. */
     private static final Sort NEWEST_FIRST =
+            Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id"));
+
+    /** Admin list order: most recently created first, whatever the status. */
+    private static final Sort NEWEST_CREATED_FIRST =
             Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
     /**
@@ -69,17 +74,28 @@ public class PostService {
         Pageable pageable = PageRequest.of(Math.max(page, 0),
                 Math.clamp(size, 1, MAX_PAGE_SIZE), NEWEST_FIRST);
 
+        Instant now = Instant.now();
         Page<Post> posts;
         if (StringUtils.hasText(query)) {
-            posts = postRepository.search(likePattern(query), pageable);
+            posts = postRepository.search(likePattern(query), now, pageable);
         } else if (StringUtils.hasText(category)) {
-            posts = postRepository.findByCategory(category, pageable);
+            posts = postRepository.findPublicByCategory(category, now, pageable);
         } else if (StringUtils.hasText(tag)) {
-            posts = postRepository.findByTag(tag, pageable);
+            posts = postRepository.findPublicByTag(tag, now, pageable);
         } else {
-            posts = postRepository.findAllBy(pageable);
+            posts = postRepository.findPublic(now, pageable);
         }
+        return toPage(posts);
+    }
 
+    /** Admin list: every post including drafts and scheduled ones, newest created first. */
+    @Transactional(readOnly = true)
+    public PageDto<PostSummaryDto> getAllPostsForAdmin(int page, int size) {
+        return toPage(postRepository.findAllBy(PageRequest.of(Math.max(page, 0),
+                Math.clamp(size, 1, MAX_PAGE_SIZE), NEWEST_CREATED_FIRST)));
+    }
+
+    private PageDto<PostSummaryDto> toPage(Page<Post> posts) {
         return new PageDto<>(toSummaries(posts.getContent()), posts.getNumber(), posts.getSize(),
                 posts.getTotalElements(), posts.getTotalPages());
     }
@@ -109,15 +125,17 @@ public class PostService {
      */
     @Transactional(readOnly = true)
     public List<PostSummaryDto> getRelated(Long postId, int limit) {
+        Instant now = Instant.now();
         Post post = postRepository.findById(postId)
+                .filter(p -> p.isPublic(now))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
         int max = Math.clamp(limit, 1, 6);
-        List<Post> related = new ArrayList<>(postRepository.findByCategoryAndIdNot(
-                post.getCategory(), postId, PageRequest.of(0, max, NEWEST_FIRST)));
+        List<Post> related = new ArrayList<>(postRepository.findPublicByCategoryAndIdNot(
+                post.getCategory(), postId, now, PageRequest.of(0, max, NEWEST_FIRST)));
         if (related.size() < max) {
             List<Long> exclude = new ArrayList<>(related.stream().map(Post::getId).toList());
             exclude.add(postId);
-            related.addAll(postRepository.findByIdNotIn(exclude,
+            related.addAll(postRepository.findPublicByIdNotIn(exclude, now,
                     PageRequest.of(0, max - related.size(), NEWEST_FIRST)));
         }
         return toSummaries(related);
@@ -142,9 +160,15 @@ public class PostService {
                 .toList();
     }
 
+    /**
+     * The post at this slug. Drafts and scheduled posts are found only when
+     * {@code includeUnpublished} (an admin previewing); for everyone else they
+     * do not exist (404).
+     */
     @Transactional(readOnly = true)
-    public PostDetailDto getPostBySlug(String slug) {
+    public PostDetailDto getPostBySlug(String slug, boolean includeUnpublished) {
         Post post = postRepository.findBySlug(slug)
+                .filter(p -> includeUnpublished || p.isPublic(Instant.now()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
         return toDetail(post);
     }
@@ -156,9 +180,11 @@ public class PostService {
                 : postRepository.existsBySlugAndIdNot(s, postId));
     }
 
+    /** As {@link #getPostBySlug(String, boolean)}, by id. */
     @Transactional(readOnly = true)
-    public PostDetailDto getPost(Long id) {
+    public PostDetailDto getPost(Long id, boolean includeUnpublished) {
         Post post = postRepository.findById(id)
+                .filter(p -> includeUnpublished || p.isPublic(Instant.now()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Post not found with id: " + id));
         return toDetail(post);
@@ -167,19 +193,19 @@ public class PostService {
     @Transactional
     public PostDetailDto createPost(CreatePostRequest req, String authorUsername) {
         AppUser author = userRepository.findByUsername(authorUsername)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                        "User not found: " + authorUsername));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
         Post post = Post.builder()
                 .title(req.getTitle())
                 .slug(uniqueSlug(req.getTitle(), null))
-                .body(req.getBody())
+                .body(PostHtmlSanitizer.clean(req.getBody()))
                 .abstractText(blankToNull(req.getAbstractText()))
                 .coverImageUrl(blankToNull(req.getCoverImageUrl()))
                 .category(req.getCategory() != null ? req.getCategory() : "general")
                 .tag(req.getTag())
                 .author(author)
                 .build();
+        applyPublication(post, req);
 
         if (req.getMedia() != null) {
             req.getMedia().forEach(m -> {
@@ -212,7 +238,8 @@ public class PostService {
         if (post.getSlug() == null) {
             post.setSlug(uniqueSlug(req.getTitle(), id));
         }
-        post.setBody(req.getBody());
+        post.setBody(PostHtmlSanitizer.clean(req.getBody()));
+        applyPublication(post, req);
         post.setAbstractText(blankToNull(req.getAbstractText()));
         post.setCoverImageUrl(blankToNull(req.getCoverImageUrl()));
         post.setCategory(req.getCategory() != null ? req.getCategory() : "general");
@@ -239,10 +266,46 @@ public class PostService {
         return toDetail(postRepository.save(post));
     }
 
+    /** Deletes a post with its comments and image records (the image files stay on disk). */
+    @Transactional
+    public void deletePost(Long id) {
+        Post post = postRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Post not found with id: " + id));
+        postRepository.delete(post);
+        log.info("Deleted post '{}' (id={})", post.getTitle(), id);
+    }
+
+    /**
+     * Status and publication time from the request. Publishing without a time
+     * keeps the post's first publication time, or uses now; a time in the
+     * future schedules the post. A draft keeps its earlier time, if it had one,
+     * so republishing it does not move it to the top of the list.
+     */
+    private static void applyPublication(Post post, CreatePostRequest req) {
+        PostStatus status = "DRAFT".equals(req.getStatus()) ? PostStatus.DRAFT : PostStatus.PUBLISHED;
+        post.setStatus(status);
+        if (req.getPublishedAt() != null) {
+            post.setPublishedAt(req.getPublishedAt());
+        } else if (status == PostStatus.PUBLISHED && post.getPublishedAt() == null) {
+            post.setPublishedAt(Instant.now());
+        }
+    }
+
     // ---- Private mapping helpers ----
 
     private static String blankToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private static String iso(Instant t) {
+        return t != null ? t.toString() : null;
+    }
+
+    /** DRAFT, PUBLISHED, or SCHEDULED for a published post whose time has not come. */
+    static String displayStatus(Post post) {
+        if (post.getStatus() == PostStatus.DRAFT) return "DRAFT";
+        return post.isPublic(Instant.now()) ? "PUBLISHED" : "SCHEDULED";
     }
 
     private PostSummaryDto toSummary(Post post, String firstBodyImage, int commentCount) {
@@ -257,7 +320,10 @@ public class PostService {
                 .abstractText(post.getAbstractText())
                 .category(post.getCategory())
                 .tag(post.getTag())
-                .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
+                .createdAt(iso(post.getCreatedAt()))
+                .publishedAt(iso(post.getPublishedAt()))
+                .updatedAt(iso(post.getUpdatedAt()))
+                .status(displayStatus(post))
                 .authorUsername(post.getAuthor() != null
                         ? post.getAuthor().getUsername() : "Anonymous")
                 .firstImageUrl(cardImage)
@@ -276,7 +342,10 @@ public class PostService {
                 .coverImageUrl(post.getCoverImageUrl())
                 .category(post.getCategory())
                 .tag(post.getTag())
-                .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
+                .createdAt(iso(post.getCreatedAt()))
+                .publishedAt(iso(post.getPublishedAt()))
+                .updatedAt(iso(post.getUpdatedAt()))
+                .status(displayStatus(post))
                 .authorUsername(post.getAuthor() != null
                         ? post.getAuthor().getUsername() : "Anonymous")
                 .media(post.getMedia().stream().map(this::toMediaDto).toList())
@@ -304,7 +373,7 @@ public class PostService {
         return CommentDto.builder()
                 .id(c.getId())
                 .content(c.getContent())
-                .createdAt(c.getCreatedAt() != null ? c.getCreatedAt().format(ISO) : null)
+                .createdAt(iso(c.getCreatedAt()))
                 .authorUsername(c.displayName())
                 .status(c.getStatus().name())
                 .build();

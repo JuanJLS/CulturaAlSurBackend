@@ -47,7 +47,7 @@ class PostSlugTest {
 
         assertThat(first.getSlug()).isEqualTo("musica-del-sur");
         assertThat(second.getSlug()).isEqualTo("musica-del-sur-2");
-        assertThat(postService.getPostBySlug("musica-del-sur-2").getId()).isEqualTo(second.getId());
+        assertThat(postService.getPostBySlug("musica-del-sur-2", true).getId()).isEqualTo(second.getId());
     }
 
     @Test
@@ -62,7 +62,7 @@ class PostSlugTest {
 
     @Test
     void unknownSlug_is404() {
-        assertThatThrownBy(() -> postService.getPostBySlug("nope"))
+        assertThatThrownBy(() -> postService.getPostBySlug("nope", true))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("404");
     }

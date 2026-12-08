@@ -6,6 +6,7 @@ import com.culturaalsur.entity.AppUser;
 import com.culturaalsur.entity.Comment;
 import com.culturaalsur.entity.CommentStatus;
 import com.culturaalsur.entity.Post;
+import com.culturaalsur.entity.PostStatus;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
@@ -21,9 +22,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The paginated post list against a real (H2) database, including how many queries it runs. */
 @SpringBootTest
@@ -52,7 +56,11 @@ class PostListQueryTest {
     private Post post(String title, String category, int minutes) {
         return postRepository.save(Post.builder()
                 .title(title).body("b").category(category).author(author)
-                .createdAt(base.plusMinutes(minutes)).build());
+                .createdAt(at(minutes)).status(PostStatus.PUBLISHED).publishedAt(at(minutes)).build());
+    }
+
+    private Instant at(int minutes) {
+        return base.plusMinutes(minutes).toInstant(ZoneOffset.UTC);
     }
 
     private void image(Post post, String url, int position) {
@@ -137,7 +145,7 @@ class PostListQueryTest {
         commentRepository.save(Comment.builder().content("b").post(commented).author(author).status(CommentStatus.APPROVED).build());
         // Awaiting moderation: not counted
         commentRepository.save(Comment.builder().content("p").post(commented).authorName("Ana").build());
-        postRepository.save(Post.builder().title("Anon").category("x").createdAt(base).build());
+        postRepository.save(Post.builder().title("Anon").category("x").createdAt(at(0)).status(PostStatus.PUBLISHED).publishedAt(at(0)).build());
         flushAndClear();
 
         var items = postService.getPosts(null, null, 0, 10).items();
@@ -218,5 +226,67 @@ class PostListQueryTest {
 
         assertThat(postService.getRelated(current.getId(), 3)).extracting(PostSummaryDto::getTitle)
                 .containsExactly("Music new", "Music old", "Film newest");
+    }
+
+    // ── Drafts and scheduled posts ───────────────────────────────────────────────
+
+    @Test
+    void draftsAndScheduledPosts_areHiddenFromReaders_butListedForAdmin() {
+        Post live = post("Live", "music", 1);
+        postRepository.save(Post.builder().title("Draft").category("music").author(author)
+                .slug("draft").status(PostStatus.DRAFT).build());
+        postRepository.save(Post.builder().title("Scheduled").category("music").author(author)
+                .slug("scheduled").status(PostStatus.PUBLISHED)
+                .publishedAt(Instant.now().plusSeconds(3600)).build());
+        flushAndClear();
+
+        assertThat(postService.getPosts(null, null, 0, 10).items()).extracting(PostSummaryDto::getTitle)
+                .containsExactly("Live");
+        assertThat(postService.getPosts("music", null, 0, 10).items()).hasSize(1);
+        assertThat(postService.getPosts(null, null, "d", 0, 10).items()).isEmpty();
+        assertThat(postService.getRelated(live.getId(), 3)).isEmpty();
+        assertThatThrownBy(() -> postService.getPostBySlug("draft", false))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        assertThatThrownBy(() -> postService.getPostBySlug("scheduled", false))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+
+        assertThat(postService.getPostBySlug("draft", true).getStatus()).isEqualTo("DRAFT");
+        assertThat(postService.getPostBySlug("scheduled", true).getStatus()).isEqualTo("SCHEDULED");
+        assertThat(postService.getAllPostsForAdmin(0, 10).items()).extracting(PostSummaryDto::getStatus)
+                .containsExactlyInAnyOrder("PUBLISHED", "DRAFT", "SCHEDULED");
+    }
+
+    @Test
+    void createAndUpdate_setPublication_andSanitizeBody() {
+        var draft = postService.createPost(new com.culturaalsur.dto.CreatePostRequest(
+                "Mi borrador", "<p onclick=\"x()\">Hola<script>alert(1)</script></p>", null, null,
+                "music", null, null, "DRAFT", null), author.getUsername());
+        assertThat(draft.getStatus()).isEqualTo("DRAFT");
+        assertThat(draft.getPublishedAt()).isNull();
+        assertThat(draft.getBody()).isEqualTo("<p>Hola</p>");
+
+        var published = postService.updatePost(draft.getId(), new com.culturaalsur.dto.CreatePostRequest(
+                "Mi borrador", "<p>Hola</p>", null, null, "music", null, null, "PUBLISHED", null));
+        assertThat(published.getStatus()).isEqualTo("PUBLISHED");
+        assertThat(published.getPublishedAt()).isNotNull();
+
+        Instant later = Instant.now().plusSeconds(86_400);
+        var scheduled = postService.updatePost(draft.getId(), new com.culturaalsur.dto.CreatePostRequest(
+                "Mi borrador", "<p>Hola</p>", null, null, "music", null, null, "PUBLISHED", later));
+        assertThat(scheduled.getStatus()).isEqualTo("SCHEDULED");
+        assertThat(scheduled.getPublishedAt()).isEqualTo(later.toString());
+    }
+
+    @Test
+    void deletePost_removesItWithItsComments() {
+        Post p = post("To delete", "x", 1);
+        commentRepository.save(Comment.builder().content("c").post(p).author(author).status(CommentStatus.APPROVED).build());
+        flushAndClear();
+
+        postService.deletePost(p.getId());
+        flushAndClear();
+
+        assertThat(postRepository.existsById(p.getId())).isFalse();
+        assertThat(commentRepository.count()).isZero();
     }
 }

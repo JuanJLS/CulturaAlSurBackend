@@ -3,14 +3,16 @@ package com.culturaalsur.entity;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import lombok.NoArgsConstructor;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-@Data
+@Getter
+@Setter
 @Entity
 @Builder
 @NoArgsConstructor
@@ -50,7 +52,20 @@ public class Post {
 
     @Column(name = "created_at", nullable = false)
     @Builder.Default
-    private LocalDateTime createdAt = LocalDateTime.now();
+    private Instant createdAt = Instant.now();
+
+    /** DRAFT, or PUBLISHED: public once {@link #publishedAt} has passed (later = scheduled). */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10)
+    @Builder.Default
+    private PostStatus status = PostStatus.DRAFT;
+
+    /** When the post goes (or went) public; null for drafts never published. */
+    @Column(name = "published_at")
+    private Instant publishedAt;
+
+    @Column(name = "updated_at")
+    private Instant updatedAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "author_id")
@@ -64,4 +79,15 @@ public class Post {
     @OneToMany(mappedBy = "post", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<Comment> comments = new ArrayList<>();
+
+    @PrePersist
+    @PreUpdate
+    void touch() {
+        updatedAt = Instant.now();
+    }
+
+    /** Readers can see it: published, and its publication time has come. */
+    public boolean isPublic(Instant now) {
+        return status == PostStatus.PUBLISHED && publishedAt != null && !publishedAt.isAfter(now);
+    }
 }

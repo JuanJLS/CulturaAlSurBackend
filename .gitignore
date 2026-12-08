@@ -38,3 +38,6 @@ build/
 src/main/resources/db/migration/V4__seed_users.sql
 ### Uploaded images (runtime data, back up with the database) ###
 /uploads/
+
+### Local backups (scripts/backup.sh) ###
+backups/

@@ -45,8 +45,16 @@ spring:
 # JWT settings — injected from variables.env (JWT_SECRET).
 jwt:
   secret: ${JWT_SECRET}
-  # Tokens live in the browser's localStorage, so keep them short-lived.
-  expiration-ms: ${JWT_EXPIRATION_MS:28800000}   # 8 hours
+  # Access tokens: kept only in the page's memory and renewed through the
+  # refresh cookie (auth.*), so they can be short-lived.
+  expiration-ms: ${JWT_EXPIRATION_MS:900000}   # 15 minutes
+
+# Sessions (refresh tokens in an HttpOnly cookie; see AuthController).
+auth:
+  refresh-token-ttl: ${AUTH_REFRESH_TOKEN_TTL:14d}
+  # Keep true wherever the site runs on HTTPS. Chrome and Firefox accept Secure
+  # cookies on http://localhost; set AUTH_COOKIE_SECURE=false to log in locally in Safari.
+  cookie-secure: ${AUTH_COOKIE_SECURE:true}
 
 # Never echo exception messages or stack traces back to API clients.
 server:

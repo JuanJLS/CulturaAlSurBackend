@@ -41,7 +41,10 @@ public class SecurityConfig {
                 // ── CORS ──────────────────────────────────────────────────────────
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
 
-                // ── CSRF disabled — stateless REST API, no cookies ────────────────
+                // ── CSRF: the API authenticates with the Authorization header, which a
+                //    cross-site page cannot make the browser send. The only cookie
+                //    (the refresh token) is SameSite=Strict, scoped to /api/auth, and
+                //    its endpoints also require X-Requested-With (AuthController). ──
                 .csrf(AbstractHttpConfigurer::disable)
 
                 // ── Stateless sessions — JWT carries all auth state ───────────────
@@ -64,8 +67,9 @@ public class SecurityConfig {
                         // forwarded here, and must not be turned into a 401 for
                         // anonymous readers (which the frontend treats as "log in again")
                         .requestMatchers("/error").permitAll()
-                        // Login endpoint
-                        .requestMatchers("/api/auth/**").permitAll()
+                        // Session endpoints that work without an access token
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh",
+                                "/api/auth/logout").permitAll()
                         // Swagger UI — only served when SWAGGER_ENABLED=true
                         // (springdoc.*.enabled); off by default so production
                         // does not publish the API map.
@@ -102,9 +106,10 @@ public class SecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(Arrays.stream(allowedOrigin.split(",")).map(String::trim).filter(o -> !o.isEmpty()).toList());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-        // The JWT travels in the Authorization header, not a cookie, so the
-        // browser never needs to send credentials cross-origin.
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With"));
+        // The access token travels in the Authorization header. The refresh cookie
+        // is meant for the site's own origin (the API is served behind the same
+        // origin), so cross-origin requests never carry credentials.
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);
 

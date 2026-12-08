@@ -17,7 +17,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,7 +56,8 @@ class CommentServiceTest {
     }
 
     private Post post() {
-        return Post.builder().title("A post").author(author()).build();
+        return Post.builder().title("A post").author(author())
+                .status(com.culturaalsur.entity.PostStatus.PUBLISHED).publishedAt(Instant.now().minusSeconds(60)).build();
     }
 
     // ── addComment ────────────────────────────────────────────────────────────────
@@ -71,7 +74,7 @@ class CommentServiceTest {
                 .content("Great post!")
                 .post(post)
                 .author(author)
-                .createdAt(LocalDateTime.now())
+                .createdAt(Instant.now())
                 .build();
         when(commentRepository.save(any(Comment.class))).thenReturn(saved);
 
@@ -112,7 +115,7 @@ class CommentServiceTest {
 
         Comment saved = Comment.builder()
                 .id(1L).content("Hi").post(post).author(null)
-                .createdAt(LocalDateTime.now()).build();
+                .createdAt(Instant.now()).build();
         when(commentRepository.save(any(Comment.class))).thenReturn(saved);
 
         CommentDto dto = commentService.addComment(1L, new CreateCommentRequest("Hi"), "juanjls");
@@ -126,14 +129,14 @@ class CommentServiceTest {
     void getCommentsByPost_existingPost_returnsCommentList() {
         AppUser author = author();
         Post post = post();
-        when(postRepository.existsById(1L)).thenReturn(true);
+        when(postRepository.findById(1L)).thenReturn(Optional.of(post()));
 
         Comment c1 = Comment.builder()
                 .id(1L).content("First!").post(post).author(author)
-                .createdAt(LocalDateTime.now()).build();
+                .createdAt(Instant.now()).build();
         Comment c2 = Comment.builder()
                 .id(2L).content("Second!").post(post).author(author)
-                .createdAt(LocalDateTime.now().plusSeconds(5)).build();
+                .createdAt(Instant.now().plusSeconds(5)).build();
         when(commentRepository.findByPostIdAndStatusOrderByCreatedAtAsc(1L, CommentStatus.APPROVED)).thenReturn(List.of(c1, c2));
 
         List<CommentDto> result = commentService.getCommentsByPost(1L);
@@ -145,7 +148,7 @@ class CommentServiceTest {
 
     @Test
     void getCommentsByPost_emptyComments_returnsEmptyList() {
-        when(postRepository.existsById(1L)).thenReturn(true);
+        when(postRepository.findById(1L)).thenReturn(Optional.of(post()));
         when(commentRepository.findByPostIdAndStatusOrderByCreatedAtAsc(1L, CommentStatus.APPROVED)).thenReturn(List.of());
 
         assertThat(commentService.getCommentsByPost(1L)).isEmpty();
@@ -153,11 +156,34 @@ class CommentServiceTest {
 
     @Test
     void getCommentsByPost_nonExistingPost_throwsNotFound() {
-        when(postRepository.existsById(99L)).thenReturn(false);
+        when(postRepository.findById(99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> commentService.getCommentsByPost(99L))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Post not found");
+    }
+
+    @Test
+    void getCommentsByPost_draftPost_throwsNotFound() {
+        Post draft = post();
+        draft.setStatus(com.culturaalsur.entity.PostStatus.DRAFT);
+        when(postRepository.findById(1L)).thenReturn(Optional.of(draft));
+
+        assertThatThrownBy(() -> commentService.getCommentsByPost(1L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Post not found");
+    }
+
+    @Test
+    void addComment_scheduledPost_throwsNotFound() {
+        Post scheduled = post();
+        scheduled.setPublishedAt(Instant.now().plusSeconds(3600));
+        when(postRepository.findById(1L)).thenReturn(Optional.of(scheduled));
+
+        assertThatThrownBy(() -> commentService.addComment(1L, readerRequest(null), null))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Post not found");
+        verify(commentRepository, never()).save(any());
     }
 
     // ── Readers without an account ───────────────────────────────────────────────
@@ -219,7 +245,7 @@ class CommentServiceTest {
     @Test
     void setStatus_approvesComment() {
         Comment pending = Comment.builder().id(5L).content("Hi").post(post())
-                .authorName("Ana").createdAt(LocalDateTime.now()).build();
+                .authorName("Ana").createdAt(Instant.now()).build();
         when(commentRepository.findById(5L)).thenReturn(Optional.of(pending));
 
         var dto = commentService.setStatus(5L, CommentStatus.APPROVED);

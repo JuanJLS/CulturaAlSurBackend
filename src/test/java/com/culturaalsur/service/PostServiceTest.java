@@ -71,7 +71,7 @@ class PostServiceTest {
         Post post = musicPost(author);
         when(postRepository.findById(1L)).thenReturn(Optional.of(post));
 
-        PostDetailDto dto = postService.getPost(1L);
+        PostDetailDto dto = postService.getPost(1L, true);
 
         assertThat(dto.getTitle()).isEqualTo("Music Review");
         assertThat(dto.getBody()).isEqualTo("Great album");
@@ -83,7 +83,7 @@ class PostServiceTest {
     void getPost_nonExistingId_throwsNotFound() {
         when(postRepository.findById(99L)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> postService.getPost(99L))
+        assertThatThrownBy(() -> postService.getPost(99L, true))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Post not found");
     }
@@ -98,7 +98,7 @@ class PostServiceTest {
         post.getMedia().add(img);
         when(postRepository.findById(1L)).thenReturn(Optional.of(post));
 
-        PostDetailDto dto = postService.getPost(1L);
+        PostDetailDto dto = postService.getPost(1L, true);
 
         assertThat(dto.getMedia()).hasSize(1);
         assertThat(dto.getMedia().getFirst().getUrl()).isEqualTo("https://example.com/photo.jpg");
@@ -110,7 +110,7 @@ class PostServiceTest {
         Post post = Post.builder().title("No author post").build();
         when(postRepository.findById(1L)).thenReturn(Optional.of(post));
 
-        assertThat(postService.getPost(1L).getAuthorUsername()).isEqualTo("Anonymous");
+        assertThat(postService.getPost(1L, true).getAuthorUsername()).isEqualTo("Anonymous");
     }
 
     @Test
@@ -119,14 +119,14 @@ class PostServiceTest {
         when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
 
         CreatePostRequest req = new CreatePostRequest(
-                "Title", "Body", "  Summary  ", "https://example.com/cover.jpg", "general", null, null);
+                "Title", "Body", "  Summary  ", "https://example.com/cover.jpg", "general", null, null, null, null);
         PostDetailDto dto = postService.createPost(req, "juanjls");
 
         assertThat(dto.getAbstractText()).isEqualTo("Summary");
         assertThat(dto.getCoverImageUrl()).isEqualTo("https://example.com/cover.jpg");
 
         CreatePostRequest blank = new CreatePostRequest(
-                "Title", "Body", "   ", "", "general", null, null);
+                "Title", "Body", "   ", "", "general", null, null, null, null);
         PostDetailDto blankDto = postService.createPost(blank, "juanjls");
 
         assertThat(blankDto.getAbstractText()).isNull();
@@ -321,7 +321,7 @@ class PostServiceTest {
                 .mediaType("IMAGE").position(0).build());
         when(postRepository.findById(1L)).thenReturn(Optional.of(existing));
 
-        CreatePostRequest req = new CreatePostRequest("Title", "Body", "general", null, null);
+        CreatePostRequest req = new CreatePostRequest("Title", "Body", "general", null, null, null, null, null, null);
         when(postRepository.save(any(Post.class))).thenAnswer(inv -> inv.getArgument(0));
 
         PostDetailDto dto = postService.updatePost(1L, req);

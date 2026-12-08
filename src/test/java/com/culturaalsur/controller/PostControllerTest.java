@@ -25,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -156,7 +158,7 @@ class PostControllerTest {
 
     @Test
     void getPost_existingId_returns200WithDetail() throws Exception {
-        when(postService.getPost(1L)).thenReturn(detailDto);
+        when(postService.getPost(1L, false)).thenReturn(detailDto);
 
         mockMvc.perform(get("/api/posts/1"))
                 .andExpect(status().isOk())
@@ -167,7 +169,7 @@ class PostControllerTest {
 
     @Test
     void getPost_nonExistingId_returns404() throws Exception {
-        when(postService.getPost(99L))
+        when(postService.getPost(99L, false))
                 .thenThrow(new ResponseStatusException(NOT_FOUND, "Post not found"));
 
         mockMvc.perform(get("/api/posts/99"))
@@ -428,5 +430,83 @@ class PostControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isNotFound());
+    }
+
+    // ── Drafts, admin list, delete ───────────────────────────────────────────────
+
+    @Test
+    void getPost_anonymous_neverAsksForUnpublished() throws Exception {
+        when(postService.getPost(1L, false)).thenReturn(detailDto);
+        mockMvc.perform(get("/api/posts/1")).andExpect(status().isOk());
+        verify(postService).getPost(1L, false);
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void getPost_admin_seesUnpublished_notCached() throws Exception {
+        when(postService.getPost(1L, true)).thenReturn(detailDto);
+        mockMvc.perform(get("/api/posts/1"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+    }
+
+    @Test
+    void adminList_anonymous_returns401() throws Exception {
+        mockMvc.perform(get("/api/posts/admin")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @WithMockUser(username = "juanjls")
+    void adminList_nonAdmin_returns403() throws Exception {
+        mockMvc.perform(get("/api/posts/admin")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void adminList_admin_returns200() throws Exception {
+        when(postService.getAllPostsForAdmin(0, 50)).thenReturn(new PageDto<>(List.of(), 0, 50, 0, 0));
+        mockMvc.perform(get("/api/posts/admin")).andExpect(status().isOk());
+    }
+
+    @Test
+    void deletePost_anonymous_returns401() throws Exception {
+        mockMvc.perform(delete("/api/posts/1")).andExpect(status().isUnauthorized());
+        verify(postService, never()).deletePost(any());
+    }
+
+    @Test
+    @WithMockUser(username = "juanjls")
+    void deletePost_nonAdmin_returns403() throws Exception {
+        mockMvc.perform(delete("/api/posts/1")).andExpect(status().isForbidden());
+        verify(postService, never()).deletePost(any());
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void deletePost_admin_returns204() throws Exception {
+        mockMvc.perform(delete("/api/posts/1")).andExpect(status().isNoContent());
+        verify(postService).deletePost(1L);
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void deletePost_missing_returnsProblemDetail404() throws Exception {
+        org.mockito.Mockito.doThrow(new ResponseStatusException(NOT_FOUND, "Post not found"))
+                .when(postService).deletePost(99L);
+        mockMvc.perform(delete("/api/posts/99"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.detail").value("Post not found"));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void unexpectedError_returnsGeneric500_withoutInternals() throws Exception {
+        when(postService.getPost(1L, true)).thenThrow(new IllegalStateException("secret SQL detail"));
+        mockMvc.perform(get("/api/posts/1"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("Something went wrong on our side."))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret"))));
     }
 }

@@ -22,8 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -35,7 +34,6 @@ import java.util.List;
 @Slf4j
 public class CommentService {
 
-    private static final DateTimeFormatter ISO = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
     private static final int MODERATION_PAGE_SIZE = 20;
 
     private final CommentRepository commentRepository;
@@ -49,9 +47,7 @@ public class CommentService {
      */
     @Transactional
     public CommentDto addComment(Long postId, CreateCommentRequest req, String authorUsername) {
-        Post post = postRepository.findById(postId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Post not found with id: " + postId));
+        Post post = publicPost(postId);
 
         Comment.CommentBuilder comment = Comment.builder()
                 .content(req.getContent().trim())
@@ -60,7 +56,7 @@ public class CommentService {
         if (authorUsername != null) {
             AppUser author = userRepository.findByUsername(authorUsername)
                     .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.UNAUTHORIZED, "User not found: " + authorUsername));
+                            HttpStatus.UNAUTHORIZED, "User not found"));
             comment.author(author).status(CommentStatus.APPROVED);
             log.info("User '{}' commenting on post {}", authorUsername, postId);
         } else {
@@ -72,7 +68,7 @@ public class CommentService {
                 log.info("Dropped a comment on post {} that filled in the honeypot field", postId);
                 return CommentDto.builder()
                         .content(req.getContent())
-                        .createdAt(LocalDateTime.now().format(ISO))
+                        .createdAt(Instant.now().toString())
                         .authorUsername(req.getAuthorName().trim())
                         .status(CommentStatus.PENDING.name())
                         .build();
@@ -89,14 +85,19 @@ public class CommentService {
     /** The approved comments of a post, oldest first. */
     @Transactional(readOnly = true)
     public List<CommentDto> getCommentsByPost(Long postId) {
-        if (!postRepository.existsById(postId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Post not found with id: " + postId);
-        }
+        publicPost(postId);
         return commentRepository.findByPostIdAndStatusOrderByCreatedAtAsc(postId, CommentStatus.APPROVED)
                 .stream()
                 .map(this::toDto)
                 .toList();
+    }
+
+    /** The post, if readers can see it; drafts and scheduled posts take no comments. */
+    private Post publicPost(Long postId) {
+        return postRepository.findById(postId)
+                .filter(p -> p.isPublic(Instant.now()))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Post not found with id: " + postId));
     }
 
     // ── Moderation (admin) ─────────────────────────────────────────────────────
@@ -143,8 +144,7 @@ public class CommentService {
         return CommentDto.builder()
                 .id(comment.getId())
                 .content(comment.getContent())
-                .createdAt(comment.getCreatedAt() != null
-                        ? comment.getCreatedAt().format(ISO) : null)
+                .createdAt(comment.getCreatedAt() != null ? comment.getCreatedAt().toString() : null)
                 .authorUsername(comment.displayName())
                 .status(comment.getStatus() != null ? comment.getStatus().name() : null)
                 .build();
@@ -155,7 +155,7 @@ public class CommentService {
         return new AdminCommentDto(
                 c.getId(),
                 c.getContent(),
-                c.getCreatedAt() != null ? c.getCreatedAt().format(ISO) : null,
+                c.getCreatedAt() != null ? c.getCreatedAt().toString() : null,
                 c.displayName(),
                 c.getAuthorEmail(),
                 c.getAuthor() != null,

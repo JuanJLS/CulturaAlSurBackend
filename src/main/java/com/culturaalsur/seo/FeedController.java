@@ -19,8 +19,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -38,8 +38,6 @@ public class FeedController {
     private static final int DESCRIPTION_LENGTH = 300;
     private static final CacheControl ONE_HOUR = CacheControl.maxAge(Duration.ofHours(1)).cachePublic();
     private static final MediaType RSS = MediaType.parseMediaType("application/rss+xml;charset=UTF-8");
-    /** Post dates are stored in the server's local time (LocalDateTime). */
-    private static final ZoneId ZONE = ZoneId.systemDefault();
 
     private final PostRepository postRepository;
     private final SiteSectionRepository sectionRepository;
@@ -65,8 +63,9 @@ public class FeedController {
                 <?xml version="1.0" encoding="UTF-8"?>
                 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
                 """);
-        List<Object[]> posts = postRepository.findSitemapEntries();
-        String newest = posts.isEmpty() ? null : date((LocalDateTime) posts.getFirst()[1]);
+        List<Object[]> posts = postRepository.findSitemapEntries(Instant.now());
+        String newest = posts.stream().map(r -> (Instant) r[1]).filter(java.util.Objects::nonNull)
+                .max(Instant::compareTo).map(FeedController::date).orElse(null);
 
         url(xml, "/", newest);
         url(xml, "/sections", null);
@@ -74,7 +73,7 @@ public class FeedController {
             url(xml, "/section/" + s.getSlug(), null);
         }
         for (Object[] row : posts) {
-            url(xml, "/post/" + row[0], date((LocalDateTime) row[1]));
+            url(xml, "/post/" + row[0], date((Instant) row[1]));
         }
         xml.append("</urlset>\n");
         return ResponseEntity.ok().cacheControl(ONE_HOUR).body(xml.toString());
@@ -83,8 +82,8 @@ public class FeedController {
     @GetMapping(value = "/rss.xml")
     @Transactional(readOnly = true)
     public ResponseEntity<String> rss() {
-        List<Post> posts = postRepository.findAllBy(PageRequest.of(0, FEED_SIZE,
-                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")))).getContent();
+        List<Post> posts = postRepository.findPublic(Instant.now(), PageRequest.of(0, FEED_SIZE,
+                Sort.by(Sort.Order.desc("publishedAt"), Sort.Order.desc("id")))).getContent();
 
         StringBuilder xml = new StringBuilder()
                 .append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -96,7 +95,7 @@ public class FeedController {
                 .append("  <atom:link href=\"").append(esc(site.url()))
                 .append("/rss.xml\" rel=\"self\" type=\"application/rss+xml\"/>\n");
         if (!posts.isEmpty()) {
-            xml.append("  <lastBuildDate>").append(rfc1123(posts.getFirst().getCreatedAt())).append("</lastBuildDate>\n");
+            xml.append("  <lastBuildDate>").append(rfc1123(posts.getFirst().getPublishedAt())).append("</lastBuildDate>\n");
         }
         for (Post p : posts) {
             if (p.getSlug() == null) continue;
@@ -105,7 +104,7 @@ public class FeedController {
                .append("    <title>").append(esc(p.getTitle())).append("</title>\n")
                .append("    <link>").append(esc(link)).append("</link>\n")
                .append("    <guid isPermaLink=\"true\">").append(esc(link)).append("</guid>\n")
-               .append("    <pubDate>").append(rfc1123(p.getCreatedAt())).append("</pubDate>\n");
+               .append("    <pubDate>").append(rfc1123(p.getPublishedAt())).append("</pubDate>\n");
             if (StringUtils.hasText(p.getCategory())) {
                 xml.append("    <category>").append(esc(p.getCategory())).append("</category>\n");
             }
@@ -124,12 +123,12 @@ public class FeedController {
         xml.append("</url>\n");
     }
 
-    private static String date(LocalDateTime t) {
-        return t == null ? null : t.toLocalDate().toString();
+    private static String date(Instant t) {
+        return t == null ? null : t.atOffset(ZoneOffset.UTC).toLocalDate().toString();
     }
 
-    private static String rfc1123(LocalDateTime t) {
-        return t == null ? "" : DateTimeFormatter.RFC_1123_DATE_TIME.format(t.atZone(ZONE));
+    private static String rfc1123(Instant t) {
+        return t == null ? "" : DateTimeFormatter.RFC_1123_DATE_TIME.format(t.atOffset(ZoneOffset.UTC));
     }
 
     /** The abstract, or the start of the body as plain text. */

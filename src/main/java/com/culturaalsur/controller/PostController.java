@@ -11,6 +11,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
@@ -55,16 +56,23 @@ public class PostController {
                 .body(postService.getPosts(category, tag, q, page, size));
     }
 
-    /** GET /api/posts/slug/{slug} — full post by its URL slug. */
+    /**
+     * GET /api/posts/slug/{slug} — full post by its URL slug. Drafts and
+     * scheduled posts answer 404, except to an admin.
+     */
     @GetMapping("/slug/{slug}")
-    public ResponseEntity<PostDetailDto> getPostBySlug(@PathVariable String slug) {
-        return ResponseEntity.ok().cacheControl(REVALIDATE).body(postService.getPostBySlug(slug));
+    public ResponseEntity<PostDetailDto> getPostBySlug(@PathVariable String slug, Authentication auth) {
+        boolean admin = isAdmin(auth);
+        return ResponseEntity.ok().cacheControl(admin ? CacheControl.noStore() : REVALIDATE)
+                .body(postService.getPostBySlug(slug, admin));
     }
 
-    /** GET /api/posts/{id} — full post with body, media and comments. */
+    /** GET /api/posts/{id} — full post with body, media and comments (drafts: admin only). */
     @GetMapping("/{id}")
-    public ResponseEntity<PostDetailDto> getPost(@PathVariable Long id) {
-        return ResponseEntity.ok().cacheControl(REVALIDATE).body(postService.getPost(id));
+    public ResponseEntity<PostDetailDto> getPost(@PathVariable Long id, Authentication auth) {
+        boolean admin = isAdmin(auth);
+        return ResponseEntity.ok().cacheControl(admin ? CacheControl.noStore() : REVALIDATE)
+                .body(postService.getPost(id, admin));
     }
 
     /** GET /api/posts/{id}/related?limit=3 — other posts to read next (same section first). */
@@ -105,6 +113,16 @@ public class PostController {
 
     // ── Admin-only endpoints ───────────────────────────────────────────────────
 
+    /** GET /api/posts/admin?page=0&size=50 — every post, drafts and scheduled included. */
+    @GetMapping("/admin")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<PageDto<PostSummaryDto>> getAllPostsForAdmin(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(postService.getAllPostsForAdmin(page, size));
+    }
+
     /** POST /api/posts — create a post; requires ROLE_ADMIN. */
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -122,5 +140,18 @@ public class PostController {
             @PathVariable Long id,
             @RequestBody @Valid CreatePostRequest req) {
         return ResponseEntity.ok(postService.updatePost(id, req));
+    }
+
+    /** DELETE /api/posts/{id} — delete a post and its comments; requires ROLE_ADMIN. */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Void> deletePost(@PathVariable Long id) {
+        postService.deletePost(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    private static boolean isAdmin(Authentication auth) {
+        return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 }

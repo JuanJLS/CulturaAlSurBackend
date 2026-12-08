@@ -3,12 +3,13 @@ package com.culturaalsur.entity;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import lombok.NoArgsConstructor;
-import lombok.ToString;
 
 @Entity
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -26,10 +27,18 @@ public class AppUser {
     private String email;
 
     @Column(nullable = false)
-    @ToString.Exclude   // keep the hash out of logs
     private String password;
 
     @Column(nullable = false)
     @Builder.Default
     private String role = "ROLE_USER";
+
+    /**
+     * Raised when the password changes or the user signs out everywhere. Access
+     * tokens carry the version they were issued with and are refused once it
+     * no longer matches.
+     */
+    @Column(name = "token_version", nullable = false)
+    @Builder.Default
+    private int tokenVersion = 0;
 }
