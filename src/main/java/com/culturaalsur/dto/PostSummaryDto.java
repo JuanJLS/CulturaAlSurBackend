@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class PostSummaryDto {
     private Long id;
+    private String slug;             // URL identifier: /post/{slug}
     private String title;
     private String abstractText;
     private String category;         // drives ngClass on the Angular card

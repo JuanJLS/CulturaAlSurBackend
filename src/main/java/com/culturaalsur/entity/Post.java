@@ -25,6 +25,11 @@ public class Post {
     @Column(nullable = false, length = 200)
     private String title;
 
+    // URL identifier (/post/{slug}); set once from the title and kept when the
+    // title changes, so shared links never break.
+    @Column(length = 120, unique = true)
+    private String slug;
+
     @Column(columnDefinition = "TEXT")
     private String body;
 

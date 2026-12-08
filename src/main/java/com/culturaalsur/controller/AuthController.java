@@ -45,7 +45,9 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@RequestBody @Valid LoginRequest request,
                                                HttpServletRequest httpRequest) {
-        // getRemoteAddr(), not X-Forwarded-For: a client can set that header to anything.
+        // getRemoteAddr(), never the raw X-Forwarded-For header (a client can set it to
+        // anything). Behind a proxy, Tomcat's RemoteIpValve (server.forward-headers-strategy)
+        // already put the real client IP here, and only if the proxy is a trusted internal address.
         String ip = httpRequest.getRemoteAddr();
         Duration wait = loginAttemptService.retryAfter(request.getUsername(), ip);
         if (!wait.isZero()) {

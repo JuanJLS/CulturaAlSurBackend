@@ -50,6 +50,12 @@ jwt:
 
 # Never echo exception messages or stack traces back to API clients.
 server:
+  # Behind a reverse proxy / the SSR server, take the client IP and scheme from
+  # X-Forwarded-For / X-Forwarded-Proto, but only when the request comes from a
+  # trusted internal address (Tomcat's RemoteIpValve: loopback and private
+  # networks), so internet clients cannot spoof their IP. Login throttling
+  # relies on the real client IP.
+  forward-headers-strategy: native
   error:
     include-message: never
     include-stacktrace: never
@@ -86,3 +92,8 @@ media:
   max-upload-bytes: ${MEDIA_MAX_UPLOAD_BYTES:15728640}   # 15 MB
   # One-off: convert images stored inline as data URLs into files (see DataUrlMigration).
   migrate-data-urls: ${MEDIA_MIGRATE_DATA_URLS:false}
+
+# Public address of the site, for absolute links in /sitemap.xml, /rss.xml and
+# /robots.txt. Set SITE_URL in every deployed environment (e.g. https://culturaalsur.com).
+site:
+  url: ${SITE_URL:http://localhost:4200}

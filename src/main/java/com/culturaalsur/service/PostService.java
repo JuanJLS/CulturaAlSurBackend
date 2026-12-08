@@ -9,6 +9,7 @@ import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
 import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
+import com.culturaalsur.util.Slugs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -84,6 +85,20 @@ public class PostService {
     }
 
     @Transactional(readOnly = true)
+    public PostDetailDto getPostBySlug(String slug) {
+        Post post = postRepository.findBySlug(slug)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Post not found"));
+        return toDetail(post);
+    }
+
+    /** A slug for this title that no other post uses ({@code postId} = the post being edited, or null). */
+    public String uniqueSlug(String title, Long postId) {
+        return Slugs.unique(title, s -> postId == null
+                ? postRepository.existsBySlug(s)
+                : postRepository.existsBySlugAndIdNot(s, postId));
+    }
+
+    @Transactional(readOnly = true)
     public PostDetailDto getPost(Long id) {
         Post post = postRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
@@ -99,6 +114,7 @@ public class PostService {
 
         Post post = Post.builder()
                 .title(req.getTitle())
+                .slug(uniqueSlug(req.getTitle(), null))
                 .body(req.getBody())
                 .abstractText(blankToNull(req.getAbstractText()))
                 .coverImageUrl(blankToNull(req.getCoverImageUrl()))
@@ -135,6 +151,9 @@ public class PostService {
                         "Post not found with id: " + id));
 
         post.setTitle(req.getTitle());
+        if (post.getSlug() == null) {
+            post.setSlug(uniqueSlug(req.getTitle(), id));
+        }
         post.setBody(req.getBody());
         post.setAbstractText(blankToNull(req.getAbstractText()));
         post.setCoverImageUrl(blankToNull(req.getCoverImageUrl()));
@@ -175,6 +194,7 @@ public class PostService {
 
         return PostSummaryDto.builder()
                 .id(post.getId())
+                .slug(post.getSlug())
                 .title(post.getTitle())
                 .abstractText(post.getAbstractText())
                 .category(post.getCategory())
@@ -190,6 +210,7 @@ public class PostService {
     private PostDetailDto toDetail(Post post) {
         return PostDetailDto.builder()
                 .id(post.getId())
+                .slug(post.getSlug())
                 .title(post.getTitle())
                 .body(post.getBody())
                 .abstractText(post.getAbstractText())

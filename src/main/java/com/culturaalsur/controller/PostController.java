@@ -50,6 +50,12 @@ public class PostController {
                 .body(postService.getPosts(category, tag, page, size));
     }
 
+    /** GET /api/posts/slug/{slug} — full post by its URL slug. */
+    @GetMapping("/slug/{slug}")
+    public ResponseEntity<PostDetailDto> getPostBySlug(@PathVariable String slug) {
+        return ResponseEntity.ok().cacheControl(REVALIDATE).body(postService.getPostBySlug(slug));
+    }
+
     /** GET /api/posts/{id} — full post with body, media and comments. */
     @GetMapping("/{id}")
     public ResponseEntity<PostDetailDto> getPost(@PathVariable Long id) {

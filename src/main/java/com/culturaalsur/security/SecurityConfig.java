@@ -55,6 +55,12 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/sections", "/api/sections/**").permitAll()
                         // Uploaded images (public, immutable files)
                         .requestMatchers(HttpMethod.GET, "/media/**").permitAll()
+                        // Sitemap, RSS feed and robots.txt for search engines and feed readers
+                        .requestMatchers(HttpMethod.GET, "/sitemap.xml", "/rss.xml", "/robots.txt").permitAll()
+                        // Spring's error page: a 404/400 thrown by a public endpoint is
+                        // forwarded here, and must not be turned into a 401 for
+                        // anonymous readers (which the frontend treats as "log in again")
+                        .requestMatchers("/error").permitAll()
                         // Login endpoint
                         .requestMatchers("/api/auth/**").permitAll()
                         // Swagger UI — only served when SWAGGER_ENABLED=true

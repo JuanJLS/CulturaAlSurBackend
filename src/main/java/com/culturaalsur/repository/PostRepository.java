@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface PostRepository extends JpaRepository<Post, Long> {
 
@@ -21,6 +22,18 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @EntityGraph(attributePaths = "author")
     Page<Post> findByTag(String tag, Pageable pageable);
+
+    Optional<Post> findBySlug(String slug);
+
+    /** (slug, createdAt) of every post with a slug, newest first — for the sitemap. */
+    @Query("select p.slug, p.createdAt from Post p where p.slug is not null order by p.createdAt desc")
+    List<Object[]> findSitemapEntries();
+
+    boolean existsBySlug(String slug);
+
+    boolean existsBySlugAndIdNot(String slug, Long id);
+
+    List<Post> findBySlugIsNull();
 
     /** Posts that still hold an inline data URL in the body or cover (for the one-off migration). */
     @Query("select p.id from Post p where p.body like '%data:image/%' or p.coverImageUrl like 'data:image/%'")

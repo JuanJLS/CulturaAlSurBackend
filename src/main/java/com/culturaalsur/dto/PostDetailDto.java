@@ -15,6 +15,7 @@ import java.util.List;
 @AllArgsConstructor
 public class PostDetailDto {
     private Long id;
+    private String slug;             // URL identifier: /post/{slug}
     private String title;
     private String body;
     private String abstractText;
