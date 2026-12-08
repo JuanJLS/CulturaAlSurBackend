@@ -60,13 +60,13 @@ class JwtUtilsTest {
 
     @Test
     void generateToken_returnsNonBlankToken() {
-        assertThat(jwtUtils.generateToken("juanjls")).isNotBlank();
+        assertThat(jwtUtils.generateToken("juanjls", 0)).isNotBlank();
     }
 
     @Test
     void generateToken_differentUsersProduceDifferentTokens() {
-        String t1 = jwtUtils.generateToken("alice");
-        String t2 = jwtUtils.generateToken("bob");
+        String t1 = jwtUtils.generateToken("alice", 0);
+        String t2 = jwtUtils.generateToken("bob", 0);
         assertThat(t1).isNotEqualTo(t2);
     }
 
@@ -74,7 +74,7 @@ class JwtUtilsTest {
 
     @Test
     void getUsernameFromToken_returnsCorrectSubject() {
-        String token = jwtUtils.generateToken("juanjls");
+        String token = jwtUtils.generateToken("juanjls", 0);
         assertThat(jwtUtils.getUsernameFromToken(token)).isEqualTo("juanjls");
     }
 
@@ -82,13 +82,13 @@ class JwtUtilsTest {
 
     @Test
     void validateToken_validToken_returnsTrue() {
-        String token = jwtUtils.generateToken("juanjls");
+        String token = jwtUtils.generateToken("juanjls", 0);
         assertThat(jwtUtils.validateToken(token)).isTrue();
     }
 
     @Test
     void validateToken_tamperedSignature_returnsFalse() {
-        String token = jwtUtils.generateToken("juanjls") + "X";
+        String token = jwtUtils.generateToken("juanjls", 0) + "X";
         assertThat(jwtUtils.validateToken(token)).isFalse();
     }
 
@@ -101,7 +101,7 @@ class JwtUtilsTest {
     void validateToken_expiredToken_returnsFalse() {
         // Build a token that expired before it was created (negative expiry)
         JwtUtils shortLived = newJwtUtils(SECRET, -1000L);
-        String expired = shortLived.generateToken("juanjls");
+        String expired = shortLived.generateToken("juanjls", 0);
 
         assertThat(jwtUtils.validateToken(expired)).isFalse();
     }
@@ -111,7 +111,7 @@ class JwtUtilsTest {
         String otherSecret =
                 "b3RoZXJTZWNyZXRLZXlGb3JUZXN0aW5nT25seVhYWFhYWFg=";
         JwtUtils other = newJwtUtils(otherSecret, EXPIRATION_MS);
-        String foreignToken = other.generateToken("juanjls");
+        String foreignToken = other.generateToken("juanjls", 0);
 
         assertThat(jwtUtils.validateToken(foreignToken)).isFalse();
     }

@@ -1,0 +1,17 @@
+# Weekly pull requests for dependency updates. Security fixes arrive at once,
+# independently of this schedule, when Dependabot security updates are on
+# (repository Settings → Code security).
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      spring:
+        patterns: ["org.springframework*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

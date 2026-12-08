@@ -15,14 +15,19 @@ import java.util.List;
 @AllArgsConstructor
 public class PostDetailDto {
     private Long id;
+    private String slug;             // URL identifier: /post/{slug}
     private String title;
     private String body;
     private String abstractText;
     private String coverImageUrl;
     private String category;
     private String tag;
-    private String createdAt;        // ISO-8601 string, formatted in PostService
+    private String createdAt;        // ISO-8601 instant (UTC), e.g. 2026-12-08T11:39:11Z
+    private String publishedAt;      // when it went (or goes) public; null for unpublished drafts
+    private String updatedAt;        // last edit
+    private String status;           // DRAFT, PUBLISHED or SCHEDULED (published, in the future)
     private String authorUsername;
+    private int readingMinutes;      // estimated reading time
     private List<PostMediaDto> media;
     private List<CommentDto> comments;
 }

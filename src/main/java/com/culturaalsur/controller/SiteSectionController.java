@@ -5,6 +5,7 @@ import com.culturaalsur.dto.SiteSectionRequest;
 import com.culturaalsur.service.SiteSectionService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -22,7 +23,7 @@ public class SiteSectionController {
     /** GET /api/sections — public, ordered for display. */
     @GetMapping
     public ResponseEntity<List<SiteSectionDto>> getAll() {
-        return ResponseEntity.ok(sectionService.getAll());
+        return ResponseEntity.ok().cacheControl(CacheControl.noCache()).body(sectionService.getAll());
     }
 
     /** POST /api/sections — add a section at the end; requires ROLE_ADMIN. */

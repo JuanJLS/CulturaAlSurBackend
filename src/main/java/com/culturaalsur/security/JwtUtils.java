@@ -53,10 +53,19 @@ public class JwtUtils {
 
     // ---- Public API ----
 
-    public String generateToken(String username) {
+    /** Claim holding the user's token version when the token was issued (AppUser.tokenVersion). */
+    static final String VERSION_CLAIM = "ver";
+
+    /** Lifetime of access tokens, in seconds. */
+    public long expirationSeconds() {
+        return expirationMs / 1000;
+    }
+
+    public String generateToken(String username, int tokenVersion) {
         return Jwts.builder()
                 .issuer(ISSUER)
                 .subject(username)
+                .claim(VERSION_CLAIM, tokenVersion)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + expirationMs))
                 .signWith(key)
@@ -65,6 +74,25 @@ public class JwtUtils {
 
     public String getUsernameFromToken(String token) {
         return parseClaims(token).getSubject();
+    }
+
+    /** The validated token's claims, or null if it is expired, badly signed or malformed. */
+    public Claims validClaims(String token) {
+        try {
+            return parseClaims(token);
+        } catch (ExpiredJwtException ex) {
+            log.debug("Expired JWT token: {}", ex.getMessage());
+            return null;
+        } catch (JwtException | IllegalArgumentException ex) {
+            log.warn("Invalid JWT token: {}", ex.getMessage());
+            return null;
+        }
+    }
+
+    /** Token version in the claims; tokens from before versions existed count as 0. */
+    public static int versionOf(Claims claims) {
+        Integer v = claims.get(VERSION_CLAIM, Integer.class);
+        return v != null ? v : 0;
     }
 
     public boolean validateToken(String token) {

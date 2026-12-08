@@ -13,6 +13,11 @@ spring:
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
+  servlet:
+    multipart:
+      max-file-size: ${MEDIA_MAX_UPLOAD_BYTES:15728640}
+      max-request-size: 16MB
+
   jpa:
     hibernate:
       # Flyway owns the schema — Hibernate must only validate, never alter it.
@@ -29,19 +34,36 @@ spring:
   flyway:
     locations: classpath:db/migration
     baseline-on-migrate: false
-    # V2 was edited after it was first applied (typo fix).
-    # Checksum validation is off; V3 handles the column rename at the DB level.
-    validate-on-migrate: false
-    out-of-order: true
+    # Startup fails if an applied migration file was edited afterwards, so the
+    # schema can never silently drift from the files. Never edit an applied
+    # migration: add a new V<n>__*.sql instead. (V2–V4 and V8 were edited in the
+    # past; their recorded checksums were realigned with `flyway repair` on
+    # 2026-12-08 after confirming a fresh migrate yields the same schema.)
+    validate-on-migrate: true
+    out-of-order: false
 
 # JWT settings — injected from variables.env (JWT_SECRET).
 jwt:
   secret: ${JWT_SECRET}
-  # Tokens live in the browser's localStorage, so keep them short-lived.
-  expiration-ms: ${JWT_EXPIRATION_MS:28800000}   # 8 hours
+  # Access tokens: kept only in the page's memory and renewed through the
+  # refresh cookie (auth.*), so they can be short-lived.
+  expiration-ms: ${JWT_EXPIRATION_MS:900000}   # 15 minutes
+
+# Sessions (refresh tokens in an HttpOnly cookie; see AuthController).
+auth:
+  refresh-token-ttl: ${AUTH_REFRESH_TOKEN_TTL:14d}
+  # Keep true wherever the site runs on HTTPS. Chrome and Firefox accept Secure
+  # cookies on http://localhost; set AUTH_COOKIE_SECURE=false to log in locally in Safari.
+  cookie-secure: ${AUTH_COOKIE_SECURE:true}
 
 # Never echo exception messages or stack traces back to API clients.
 server:
+  # Behind a reverse proxy / the SSR server, take the client IP and scheme from
+  # X-Forwarded-For / X-Forwarded-Proto, but only when the request comes from a
+  # trusted internal address (Tomcat's RemoteIpValve: loopback and private
+  # networks), so internet clients cannot spoof their IP. Login throttling
+  # relies on the real client IP.
+  forward-headers-strategy: native
   error:
     include-message: never
     include-stacktrace: never
@@ -57,12 +79,29 @@ springdoc:
 
 security:
   login:
-    max-attempts: 5        # failed logins per username or IP...
-    lockout-minutes: 15    # ...before further attempts are refused for this long
-  # Largest accepted request body. Posts embed images as data URLs, hence the headroom.
-  max-request-bytes: ${MAX_REQUEST_BYTES:20971520}   # 20 MB
+    # Failed logins allowed inside the lockout window before further attempts are refused.
+    max-attempts: 5        # per username + IP (one client guessing one account)
+    ip-max-attempts: 20    # per IP, across all usernames
+    user-max-attempts: 50  # per username, across all IPs (not applied to the user's trusted IPs)
+    lockout-minutes: 15
+    trusted-days: 30       # an IP that logged in successfully stays exempt from the per-username limit this long
+  # Largest accepted JSON request body. Images are uploaded separately (media.max-upload-bytes).
+  max-request-bytes: ${MAX_REQUEST_BYTES:2097152}   # 2 MB
 
 # CORS — defaults to the Angular dev server; override via CORS_ALLOWED_ORIGIN in prod
 # (comma-separated for several origins, e.g. https://culturaalsur.com,https://www.culturaalsur.com).
 cors:
   allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:4200}
+
+# Uploaded images: stored as files and served at /media/**. Back this directory up
+# together with the database; in production put it on a persistent volume.
+media:
+  storage-dir: ${MEDIA_STORAGE_DIR:./uploads}
+  max-upload-bytes: ${MEDIA_MAX_UPLOAD_BYTES:15728640}   # 15 MB
+  # One-off: convert images stored inline as data URLs into files (see DataUrlMigration).
+  migrate-data-urls: ${MEDIA_MIGRATE_DATA_URLS:false}
+
+# Public address of the site, for absolute links in /sitemap.xml, /rss.xml and
+# /robots.txt. Set SITE_URL in every deployed environment (e.g. https://culturaalsur.com).
+site:
+  url: ${SITE_URL:http://localhost:4200}
