@@ -53,6 +53,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/posts/**").permitAll()
                         // Public read access to the site sections (home menu, side bar)
                         .requestMatchers(HttpMethod.GET, "/api/sections", "/api/sections/**").permitAll()
+                        // Uploaded images (public, immutable files)
+                        .requestMatchers(HttpMethod.GET, "/media/**").permitAll()
                         // Login endpoint
                         .requestMatchers("/api/auth/**").permitAll()
                         // Swagger UI — only served when SWAGGER_ENABLED=true

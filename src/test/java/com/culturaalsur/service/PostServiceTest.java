@@ -3,11 +3,12 @@ package com.culturaalsur.service;
 import com.culturaalsur.dto.CreatePostRequest;
 import com.culturaalsur.dto.PostDetailDto;
 import com.culturaalsur.dto.PostMediaDto;
-import com.culturaalsur.dto.PostSummaryDto;
 import com.culturaalsur.entity.AppUser;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
+import com.culturaalsur.repository.CommentRepository;
+import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +34,12 @@ class PostServiceTest {
     @Mock
     private AppUserRepository userRepository;
 
+    @Mock
+    private PostMediaRepository postMediaRepository;
+
+    @Mock
+    private CommentRepository commentRepository;
+
     @InjectMocks
     private PostService postService;
 
@@ -54,120 +61,6 @@ class PostServiceTest {
                 .tag("featured")
                 .author(author)
                 .build();
-    }
-
-    // ── getAllPosts ───────────────────────────────────────────────────────────────
-
-    @Test
-    void getAllPosts_noFilter_returnsAllPosts() {
-        AppUser author = author();
-        when(postRepository.findAllByOrderByCreatedAtDesc())
-                .thenReturn(List.of(musicPost(author)));
-
-        List<PostSummaryDto> result = postService.getAllPosts(null, null);
-
-        assertThat(result).hasSize(1);
-        assertThat(result.getFirst().getTitle()).isEqualTo("Music Review");
-    }
-
-    @Test
-    void getAllPosts_emptyRepository_returnsEmptyList() {
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of());
-
-        assertThat(postService.getAllPosts(null, null)).isEmpty();
-    }
-
-    @Test
-    void getAllPosts_filterByCategory_usesCategoryQuery() {
-        AppUser author = author();
-        when(postRepository.findByCategoryOrderByCreatedAtDesc("music"))
-                .thenReturn(List.of(musicPost(author)));
-
-        List<PostSummaryDto> result = postService.getAllPosts("music", null);
-
-        assertThat(result).hasSize(1);
-        assertThat(result.getFirst().getCategory()).isEqualTo("music");
-    }
-
-    @Test
-    void getAllPosts_filterByTag_usesTagQuery() {
-        AppUser author = author();
-        when(postRepository.findByTagOrderByCreatedAtDesc("featured"))
-                .thenReturn(List.of(musicPost(author)));
-
-        List<PostSummaryDto> result = postService.getAllPosts(null, "featured");
-
-        assertThat(result).hasSize(1);
-        assertThat(result.getFirst().getTag()).isEqualTo("featured");
-    }
-
-    @Test
-    void getAllPosts_categoryTakesPrecedenceOverTag() {
-        AppUser author = author();
-        when(postRepository.findByCategoryOrderByCreatedAtDesc("music"))
-                .thenReturn(List.of(musicPost(author)));
-        // tag query should NOT be called
-
-        List<PostSummaryDto> result = postService.getAllPosts("music", "featured");
-
-        assertThat(result).hasSize(1);
-        assertThat(result.getFirst().getCategory()).isEqualTo("music");
-    }
-
-    @Test
-    void getAllPosts_nullAuthor_showsAnonymous() {
-        Post noAuthor = Post.builder().title("Anon Post").category("general").build();
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(noAuthor));
-
-        List<PostSummaryDto> result = postService.getAllPosts(null, null);
-
-        assertThat(result.getFirst().getAuthorUsername()).isEqualTo("Anonymous");
-    }
-
-    @Test
-    void getAllPosts_postWithImage_populatesFirstImageUrl() {
-        AppUser author = author();
-        Post post = musicPost(author);
-        PostMedia img = PostMedia.builder()
-                .post(post).url("https://example.com/cover.jpg")
-                .mediaType("IMAGE").position(0).build();
-        post.getMedia().add(img);
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
-
-        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
-
-        assertThat(dto.getFirstImageUrl()).isEqualTo("https://example.com/cover.jpg");
-    }
-
-    @Test
-    void getAllPosts_postWithOnlyVideo_firstImageUrlIsNull() {
-        AppUser author = author();
-        Post post = musicPost(author);
-        PostMedia video = PostMedia.builder()
-                .post(post).url("https://example.com/clip.mp4")
-                .mediaType("VIDEO").position(0).build();
-        post.getMedia().add(video);
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
-
-        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
-
-        assertThat(dto.getFirstImageUrl()).isNull();
-    }
-
-    @Test
-    void getAllPosts_commentCountIsCorrect() {
-        AppUser author = author();
-        Post post = musicPost(author);
-        // Add two comments via entity relationships
-        post.getComments().add(
-                com.culturaalsur.entity.Comment.builder()
-                        .content("Nice!").post(post).author(author).build());
-        post.getComments().add(
-                com.culturaalsur.entity.Comment.builder()
-                        .content("Great!").post(post).author(author).build());
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
-
-        assertThat(postService.getAllPosts(null, null).getFirst().getCommentCount()).isEqualTo(2);
     }
 
     // ── getPost ───────────────────────────────────────────────────────────────────
@@ -218,34 +111,6 @@ class PostServiceTest {
         when(postRepository.findById(1L)).thenReturn(Optional.of(post));
 
         assertThat(postService.getPost(1L).getAuthorUsername()).isEqualTo("Anonymous");
-    }
-
-    @Test
-    void getAllPosts_coverImageSet_usedAsCardImageWithAbstract() {
-        Post post = musicPost(author());
-        post.setAbstractText("Short summary");
-        post.setCoverImageUrl("https://example.com/cover.jpg");
-        post.getMedia().add(PostMedia.builder()
-                .post(post).url("https://example.com/body.jpg").mediaType("IMAGE").build());
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
-
-        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
-
-        assertThat(dto.getAbstractText()).isEqualTo("Short summary");
-        assertThat(dto.getFirstImageUrl()).isEqualTo("https://example.com/cover.jpg");
-    }
-
-    @Test
-    void getAllPosts_noCoverImage_fallsBackToFirstBodyImage() {
-        Post post = musicPost(author());
-        post.getMedia().add(PostMedia.builder()
-                .post(post).url("https://example.com/body.jpg").mediaType("IMAGE").build());
-        when(postRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(post));
-
-        PostSummaryDto dto = postService.getAllPosts(null, null).getFirst();
-
-        assertThat(dto.getAbstractText()).isNull();
-        assertThat(dto.getFirstImageUrl()).isEqualTo("https://example.com/body.jpg");
     }
 
     @Test

@@ -6,9 +6,15 @@ import com.culturaalsur.entity.Comment;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
+import com.culturaalsur.repository.CommentRepository;
+import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +22,9 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -27,22 +35,52 @@ public class PostService {
 
     private final PostRepository postRepository;
     private final AppUserRepository userRepository;
+    private final PostMediaRepository postMediaRepository;
+    private final CommentRepository commentRepository;
+
+    /** Largest page the list endpoint serves, whatever the client asks for. */
+    public static final int MAX_PAGE_SIZE = 50;
+
+    private static final Sort NEWEST_FIRST =
+            Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
     /**
-     * Returns all posts, optionally filtered by category or tag.
-     * Only one filter is applied at a time; category takes precedence over tag.
+     * One page of post summaries, newest first, optionally filtered by category
+     * or tag (category takes precedence). Runs a fixed number of queries per page
+     * — posts+authors, image URLs, comment counts — however many posts it holds.
      */
     @Transactional(readOnly = true)
-    public List<PostSummaryDto> getAllPosts(String category, String tag) {
-        List<Post> posts;
+    public PageDto<PostSummaryDto> getPosts(String category, String tag, int page, int size) {
+        Pageable pageable = PageRequest.of(Math.max(page, 0),
+                Math.clamp(size, 1, MAX_PAGE_SIZE), NEWEST_FIRST);
+
+        Page<Post> posts;
         if (StringUtils.hasText(category)) {
-            posts = postRepository.findByCategoryOrderByCreatedAtDesc(category);
+            posts = postRepository.findByCategory(category, pageable);
         } else if (StringUtils.hasText(tag)) {
-            posts = postRepository.findByTagOrderByCreatedAtDesc(tag);
+            posts = postRepository.findByTag(tag, pageable);
         } else {
-            posts = postRepository.findAllByOrderByCreatedAtDesc();
+            posts = postRepository.findAllBy(pageable);
         }
-        return posts.stream().map(this::toSummary).toList();
+
+        List<Long> ids = posts.getContent().stream().map(Post::getId).toList();
+        Map<Long, String> firstImages = new HashMap<>();
+        Map<Long, Long> commentCounts = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (Object[] row : postMediaRepository.findImageUrlsByPostIds(ids)) {
+                firstImages.putIfAbsent((Long) row[0], (String) row[1]);
+            }
+            for (Object[] row : commentRepository.countByPostIds(ids)) {
+                commentCounts.put((Long) row[0], (Long) row[1]);
+            }
+        }
+
+        List<PostSummaryDto> items = posts.getContent().stream()
+                .map(p -> toSummary(p, firstImages.get(p.getId()),
+                        commentCounts.getOrDefault(p.getId(), 0L).intValue()))
+                .toList();
+        return new PageDto<>(items, posts.getNumber(), posts.getSize(),
+                posts.getTotalElements(), posts.getTotalPages());
     }
 
     @Transactional(readOnly = true)
@@ -130,14 +168,10 @@ public class PostService {
         return StringUtils.hasText(value) ? value.trim() : null;
     }
 
-    private PostSummaryDto toSummary(Post post) {
-        String firstImage = StringUtils.hasText(post.getCoverImageUrl())
+    private PostSummaryDto toSummary(Post post, String firstBodyImage, int commentCount) {
+        String cardImage = StringUtils.hasText(post.getCoverImageUrl())
                 ? post.getCoverImageUrl()
-                : post.getMedia().stream()
-                        .filter(m -> "IMAGE".equals(m.getMediaType()))
-                        .findFirst()
-                        .map(PostMedia::getUrl)
-                        .orElse(null);
+                : firstBodyImage;
 
         return PostSummaryDto.builder()
                 .id(post.getId())
@@ -148,8 +182,8 @@ public class PostService {
                 .createdAt(post.getCreatedAt() != null ? post.getCreatedAt().format(ISO) : null)
                 .authorUsername(post.getAuthor() != null
                         ? post.getAuthor().getUsername() : "Anonymous")
-                .firstImageUrl(firstImage)
-                .commentCount(post.getComments().size())
+                .firstImageUrl(cardImage)
+                .commentCount(commentCount)
                 .build();
     }
 

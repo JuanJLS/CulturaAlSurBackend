@@ -24,8 +24,8 @@ public class CreatePostRequest {
     @Size(max = 500)
     private String abstractText;
 
-    // Optional — image for home cards (data URL or remote URL).
-    @Pattern(regexp = PostMediaDto.SAFE_IMAGE_URL, message = "must be an http(s) URL or an image data URL")
+    // Optional — image for home cards (uploaded /media/ URL or remote URL).
+    @Pattern(regexp = PostMediaDto.SAFE_IMAGE_URL, message = "must be an uploaded image, an http(s) URL or an image data URL")
     private String coverImageUrl;
 
     // Optional — defaults to "general" in the service if left blank.

@@ -5,6 +5,7 @@ import com.culturaalsur.service.CommentService;
 import com.culturaalsur.service.PostService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,28 +22,38 @@ public class PostController {
     private final PostService postService;
     private final CommentService commentService;
 
+    /**
+     * Public reads may be stored but must be revalidated on every use; the ETag
+     * filter (CachingConfig) then answers unchanged content with an empty 304.
+     */
+    private static final CacheControl REVALIDATE = CacheControl.noCache();
+
     // ── Public read endpoints ──────────────────────────────────────────────────
 
     /**
-     * GET /api/posts
+     * GET /api/posts?page=0&size=12
      * GET /api/posts?category=music
      * GET /api/posts?tag=featured
      *
-     * Returns a paginated-ready list of post summaries. Angular can filter by
-     * passing ?category= or ?tag= as query parameters; only one is applied at a
-     * time (category takes precedence).
+     * One page of post summaries, newest first. Only one filter is applied at a
+     * time (category takes precedence). {@code size} is capped at
+     * {@link PostService#MAX_PAGE_SIZE}.
      */
     @GetMapping
-    public ResponseEntity<List<PostSummaryDto>> getAllPosts(
+    public ResponseEntity<PageDto<PostSummaryDto>> getPosts(
             @RequestParam(required = false) String category,
-            @RequestParam(required = false) String tag) {
-        return ResponseEntity.ok(postService.getAllPosts(category, tag));
+            @RequestParam(required = false) String tag,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "12") int size) {
+        return ResponseEntity.ok()
+                .cacheControl(REVALIDATE)
+                .body(postService.getPosts(category, tag, page, size));
     }
 
     /** GET /api/posts/{id} — full post with body, media and comments. */
     @GetMapping("/{id}")
     public ResponseEntity<PostDetailDto> getPost(@PathVariable Long id) {
-        return ResponseEntity.ok(postService.getPost(id));
+        return ResponseEntity.ok().cacheControl(REVALIDATE).body(postService.getPost(id));
     }
 
     /**

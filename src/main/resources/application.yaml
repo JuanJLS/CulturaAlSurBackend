@@ -13,6 +13,11 @@ spring:
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
 
+  servlet:
+    multipart:
+      max-file-size: ${MEDIA_MAX_UPLOAD_BYTES:15728640}
+      max-request-size: 16MB
+
   jpa:
     hibernate:
       # Flyway owns the schema — Hibernate must only validate, never alter it.
@@ -66,10 +71,18 @@ security:
     user-max-attempts: 50  # per username, across all IPs (not applied to the user's trusted IPs)
     lockout-minutes: 15
     trusted-days: 30       # an IP that logged in successfully stays exempt from the per-username limit this long
-  # Largest accepted request body. Posts embed images as data URLs, hence the headroom.
-  max-request-bytes: ${MAX_REQUEST_BYTES:20971520}   # 20 MB
+  # Largest accepted JSON request body. Images are uploaded separately (media.max-upload-bytes).
+  max-request-bytes: ${MAX_REQUEST_BYTES:2097152}   # 2 MB
 
 # CORS — defaults to the Angular dev server; override via CORS_ALLOWED_ORIGIN in prod
 # (comma-separated for several origins, e.g. https://culturaalsur.com,https://www.culturaalsur.com).
 cors:
   allowed-origin: ${CORS_ALLOWED_ORIGIN:http://localhost:4200}
+
+# Uploaded images: stored as files and served at /media/**. Back this directory up
+# together with the database; in production put it on a persistent volume.
+media:
+  storage-dir: ${MEDIA_STORAGE_DIR:./uploads}
+  max-upload-bytes: ${MEDIA_MAX_UPLOAD_BYTES:15728640}   # 15 MB
+  # One-off: convert images stored inline as data URLs into files (see DataUrlMigration).
+  migrate-data-urls: ${MEDIA_MIGRATE_DATA_URLS:false}

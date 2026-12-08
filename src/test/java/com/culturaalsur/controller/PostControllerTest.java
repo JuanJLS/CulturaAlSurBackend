@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -16,6 +17,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.filter.ShallowEtagHeaderFilter;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
@@ -42,6 +44,9 @@ class PostControllerTest {
 
     @MockitoBean
     private CommentService commentService;
+
+    @Autowired
+    private FilterRegistrationBean<ShallowEtagHeaderFilter> etagFilter;
 
     private MockMvc mockMvc;
 
@@ -70,42 +75,76 @@ class PostControllerTest {
 
     // ── GET /api/posts ────────────────────────────────────────────────────────────
 
+    private static PageDto<PostSummaryDto> page(List<PostSummaryDto> items) {
+        return new PageDto<>(items, 0, 12, items.size(), items.isEmpty() ? 0 : 1);
+    }
+
     @Test
-    void getAllPosts_noFilter_returns200WithList() throws Exception {
-        when(postService.getAllPosts(isNull(), isNull())).thenReturn(List.of(summaryDto));
+    void getPosts_noFilter_returns200WithPage() throws Exception {
+        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$[0].title").value("Music Review"))
-                .andExpect(jsonPath("$[0].category").value("music"));
+                .andExpect(jsonPath("$.items[0].title").value("Music Review"))
+                .andExpect(jsonPath("$.items[0].category").value("music"))
+                .andExpect(jsonPath("$.totalItems").value(1))
+                .andExpect(jsonPath("$.page").value(0));
     }
 
     @Test
-    void getAllPosts_filterByCategory_returns200() throws Exception {
-        when(postService.getAllPosts(eq("music"), isNull())).thenReturn(List.of(summaryDto));
+    void getPosts_passesPageAndSize() throws Exception {
+        when(postService.getPosts(isNull(), isNull(), eq(2), eq(5))).thenReturn(page(List.of()));
+
+        mockMvc.perform(get("/api/posts").param("page", "2").param("size", "5"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void getPosts_filterByCategory_returns200() throws Exception {
+        when(postService.getPosts(eq("music"), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts").param("category", "music"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].category").value("music"));
+                .andExpect(jsonPath("$.items[0].category").value("music"));
     }
 
     @Test
-    void getAllPosts_filterByTag_returns200() throws Exception {
-        when(postService.getAllPosts(isNull(), eq("featured"))).thenReturn(List.of(summaryDto));
+    void getPosts_filterByTag_returns200() throws Exception {
+        when(postService.getPosts(isNull(), eq("featured"), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
 
         mockMvc.perform(get("/api/posts").param("tag", "featured"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].tag").value("featured"));
+                .andExpect(jsonPath("$.items[0].tag").value("featured"));
     }
 
     @Test
-    void getAllPosts_empty_returns200WithEmptyArray() throws Exception {
-        when(postService.getAllPosts(isNull(), isNull())).thenReturn(List.of());
+    void getPosts_empty_returns200WithEmptyItems() throws Exception {
+        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of()));
 
         mockMvc.perform(get("/api/posts"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void getPosts_isRevalidatedWithEtag_and304WhenUnchanged() throws Exception {
+        when(postService.getPosts(isNull(), isNull(), eq(0), eq(12))).thenReturn(page(List.of(summaryDto)));
+
+        // MockMvc only runs servlet filters it is given: add the app's ETag filter.
+        MockMvc withEtags = MockMvcBuilders.webAppContextSetup(context)
+                .addFilter(etagFilter.getFilter(), "/api/posts")
+                .apply(springSecurity())
+                .build();
+
+        String etag = withEtags.perform(get("/api/posts"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-cache"))
+                .andExpect(header().exists("ETag"))
+                .andReturn().getResponse().getHeader("ETag");
+
+        withEtags.perform(get("/api/posts").header("If-None-Match", etag))
+                .andExpect(status().isNotModified());
     }
 
     // ── GET /api/posts/{id} ───────────────────────────────────────────────────────

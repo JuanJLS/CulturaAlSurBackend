@@ -16,3 +16,6 @@ jwt:
 
 cors:
   allowed-origin: http://localhost:4200
+
+media:
+  storage-dir: target/test-uploads
