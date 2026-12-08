@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.util.List;
 
 @Data
@@ -24,8 +25,8 @@ public class CreatePostRequest {
     @Size(max = 500)
     private String abstractText;
 
-    // Optional — image for home cards (data URL or remote URL).
-    @Pattern(regexp = PostMediaDto.SAFE_IMAGE_URL, message = "must be an http(s) URL or an image data URL")
+    // Optional — image for home cards (uploaded /media/ URL or remote URL).
+    @Pattern(regexp = PostMediaDto.SAFE_IMAGE_URL, message = "must be an uploaded image, an http(s) URL or an image data URL")
     private String coverImageUrl;
 
     // Optional — defaults to "general" in the service if left blank.
@@ -40,9 +41,17 @@ public class CreatePostRequest {
     @Size(max = 100)
     private List<PostMediaDto> media;
 
+    // DRAFT or PUBLISHED; omitted = PUBLISHED (what the API did before drafts existed).
+    @Pattern(regexp = "DRAFT|PUBLISHED")
+    private String status;
+
+    // Optional publication time; in the future = scheduled. Omitted when publishing
+    // = now (or the time it was first published, when editing).
+    private Instant publishedAt;
+
     /** Convenience constructor for requests without abstract or card image. */
     public CreatePostRequest(String title, String body, String category, String tag,
                              List<PostMediaDto> media) {
-        this(title, body, null, null, category, tag, media);
+        this(title, body, null, null, category, tag, media, null, null);
     }
 }

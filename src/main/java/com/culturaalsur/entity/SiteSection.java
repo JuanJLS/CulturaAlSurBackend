@@ -3,7 +3,8 @@ package com.culturaalsur.entity;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
@@ -12,7 +13,8 @@ import java.time.LocalDateTime;
  * A top-level section of the site (e.g. Filosofía, Fotografía). Its slug is the
  * value stored in {@link Post#getCategory()} for the posts that belong to it.
  */
-@Data
+@Getter
+@Setter
 @Entity
 @Builder
 @NoArgsConstructor
