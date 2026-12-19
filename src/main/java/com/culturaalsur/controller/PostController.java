@@ -41,7 +41,8 @@ public class PostController {
      * GET /api/posts?q=cine
      *
      * One page of post summaries, newest first. Only one filter is applied at a
-     * time: a search ({@code q}, title and abstract) first, then category, then tag. {@code size} is capped at
+     * time: a search first ({@code q}: title, tag, section, abstract and body, by
+     * relevance), then category, then tag. {@code size} is capped at
      * {@link PostService#MAX_PAGE_SIZE}.
      */
     @GetMapping
@@ -54,6 +55,15 @@ public class PostController {
         return ResponseEntity.ok()
                 .cacheControl(REVALIDATE)
                 .body(postService.getPosts(category, tag, q, page, size));
+    }
+
+    /** GET /api/posts/photos?category=fotografia&page=0 — the photos of a section's posts. */
+    @GetMapping("/photos")
+    public ResponseEntity<PageDto<PhotoDto>> getPhotos(
+            @RequestParam String category,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "12") int size) {
+        return ResponseEntity.ok().cacheControl(REVALIDATE).body(postService.getPhotos(category, page, size));
     }
 
     /**

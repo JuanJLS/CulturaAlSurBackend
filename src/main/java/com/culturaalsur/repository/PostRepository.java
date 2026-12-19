@@ -42,20 +42,18 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @EntityGraph(attributePaths = "author")
     Page<Post> findAllBy(Pageable pageable);
 
-    /** Accented letters folded by {@link #search}, and what each becomes (same positions). */
-    String ACCENTED = "áàäâãéèëêíìïîóòöôõúùüûñç";
-    String FOLDED   = "aaaaaeeeeiiiiooooouuuunc";
+    /** The text of a post that a search looks at. */
+    record SearchCandidate(Long id, String title, String tag, String category, String abstractText, String body) {
+    }
 
-    /**
-     * Public posts whose title or abstract contain the pattern, ignoring case and
-     * accents ("imagenes" finds "Imágenes"). {@code pattern} must be lower-case,
-     * accent-folded the same way and '!'-escaped (PostService.likePattern).
-     */
+    /** Every public post's searchable text, newest first (ranked by SearchRanker). */
+    @Query("select new com.culturaalsur.repository.PostRepository$SearchCandidate("
+            + "p.id, p.title, p.tag, p.category, p.abstractText, p.body) from Post p where" + PUBLIC
+            + "order by p.publishedAt desc, p.id desc")
+    List<SearchCandidate> findSearchCandidates(@Param("now") Instant now);
+
     @EntityGraph(attributePaths = "author")
-    @Query("select p from Post p where" + PUBLIC + "and ("
-            + " translate(lower(p.title), '" + ACCENTED + "', '" + FOLDED + "') like :pattern escape '!'"
-            + " or translate(lower(p.abstractText), '" + ACCENTED + "', '" + FOLDED + "') like :pattern escape '!')")
-    Page<Post> search(@Param("pattern") String pattern, @Param("now") Instant now, Pageable pageable);
+    List<Post> findByIdIn(Collection<Long> ids);
 
     @EntityGraph(attributePaths = "author")
     @Query("select p from Post p where" + PUBLIC + "and p.category = :category and p.id <> :id")

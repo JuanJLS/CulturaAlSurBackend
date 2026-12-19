@@ -49,6 +49,16 @@ public class CreatePostRequest {
     // = now (or the time it was first published, when editing).
     private Instant publishedAt;
 
+    // Present for photo entries only.
+    @Valid
+    private PhotoSettings photo;
+
+    /** An ordinary article. */
+    public CreatePostRequest(String title, String body, String abstractText, String coverImageUrl, String category,
+                             String tag, List<PostMediaDto> media, String status, Instant publishedAt) {
+        this(title, body, abstractText, coverImageUrl, category, tag, media, status, publishedAt, null);
+    }
+
     /** Convenience constructor for requests without abstract or card image. */
     public CreatePostRequest(String title, String body, String category, String tag,
                              List<PostMediaDto> media) {

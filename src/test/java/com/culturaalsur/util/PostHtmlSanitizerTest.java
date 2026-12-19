@@ -23,6 +23,17 @@ class PostHtmlSanitizerTest {
     }
 
     @Test
+    void keepsVideoFigures() {
+        String clean = PostHtmlSanitizer.clean("<figure class=\"cas-video\" contenteditable=\"false\">"
+                + "<a class=\"cas-video__link\" href=\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\" target=\"_blank\""
+                + " rel=\"noopener noreferrer\">\u25b6 YouTube</a>"
+                + "<figcaption class=\"cas-figure__caption\">Directo</figcaption></figure>");
+
+        assertThat(clean).contains("class=\"cas-video\"", "class=\"cas-video__link\"",
+                "youtube.com/watch", "dQw4w9WgXcQ", "Directo</figcaption>");
+    }
+
+    @Test
     void removesScriptsHandlersStylesAndDangerousUrls() {
         String clean = PostHtmlSanitizer.clean(
                 "<p onclick=\"alert(1)\" style=\"color:red\">Hi<script>alert(1)</script></p>"
