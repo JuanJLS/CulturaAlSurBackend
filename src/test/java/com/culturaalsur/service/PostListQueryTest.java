@@ -1,12 +1,15 @@
 package com.culturaalsur.service;
 
 import com.culturaalsur.dto.PageDto;
+import com.culturaalsur.dto.PhotoDto;
 import com.culturaalsur.dto.PostSummaryDto;
 import com.culturaalsur.entity.AppUser;
 import com.culturaalsur.entity.Comment;
 import com.culturaalsur.entity.CommentStatus;
 import com.culturaalsur.entity.Post;
 import com.culturaalsur.entity.PostStatus;
+import com.culturaalsur.entity.SiteSection;
+import com.culturaalsur.repository.SiteSectionRepository;
 import com.culturaalsur.entity.PostMedia;
 import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
@@ -25,6 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,6 +43,7 @@ class PostListQueryTest {
     @Autowired private PostRepository postRepository;
     @Autowired private AppUserRepository userRepository;
     @Autowired private CommentRepository commentRepository;
+    @Autowired private SiteSectionRepository sectionRepository;
     @Autowired private EntityManager em;
     @Autowired private EntityManagerFactory emf;
 
@@ -177,42 +182,107 @@ class PostListQueryTest {
 
     // ── Search and related posts ─────────────────────────────────────────────────
 
-    @Test
-    void search_matchesTitleOrAbstract_caseInsensitive() {
-        post("Cine de verano", "film", 1);
-        Post p = post("Otra cosa", "music", 2);
-        p.setAbstractText("Un repaso al CINE independiente");
-        postRepository.save(p);
-        post("Nada que ver", "music", 3);
-        flushAndClear();
-
-        PageDto<PostSummaryDto> result = postService.getPosts(null, null, "cine", 0, 12);
-
-        assertThat(result.items()).extracting(PostSummaryDto::getTitle)
-                .containsExactly("Otra cosa", "Cine de verano");
+    private List<String> found(String query) {
+        return postService.getPosts(null, null, query, 0, 12).items().stream()
+                .map(PostSummaryDto::getTitle).toList();
     }
 
     @Test
-    void search_ignoresAccents_bothWays() {
-        post("Test Imágenes", "film", 1);
-        post("Cancion de cuna", "music", 2);
+    void search_coversTitleTagSectionAbstractAndBody_byRelevance() {
+        sectionRepository.deleteAll();
+        sectionRepository.save(SiteSection.builder().slug("film").nameEs("Cine").nameEn("Film").build());
+        post("Cine de verano", "music", 1);
+        post("Por etiqueta", "music", 2).setTag("cine");
+        post("Por sección", "film", 3);
+        post("Por resumen", "music", 4).setAbstractText("Un repaso al CINE independiente");
+        post("Por cuerpo", "music", 5).setBody("<p>Fui al <em>cine</em></p>");
+        post("Nada que ver", "music", 6);
         flushAndClear();
 
-        assertThat(postService.getPosts(null, null, "imagenes", 0, 12).items())
-                .extracting(PostSummaryDto::getTitle).containsExactly("Test Imágenes");
-        assertThat(postService.getPosts(null, null, "CANCIÓN", 0, 12).items())
-                .extracting(PostSummaryDto::getTitle).containsExactly("Cancion de cuna");
+        assertThat(found("cine")).containsExactly(
+                "Cine de verano", "Por etiqueta", "Por sección", "Por resumen", "Por cuerpo");
     }
 
     @Test
-    void search_treatsLikeWildcardsLiterally() {
-        post("100% vinilo", "music", 1);
-        post("1000 discos", "music", 2);
+    void search_ignoresAccents_typos_andWordOrder() {
+        post("Test Imágenes", "x", 1);
+        post("Canción de cuna", "x", 2);
         flushAndClear();
 
-        assertThat(postService.getPosts(null, null, "100%", 0, 12).items())
-                .extracting(PostSummaryDto::getTitle).containsExactly("100% vinilo");
-        assertThat(postService.getPosts(null, null, "_", 0, 12).items()).isEmpty();
+        assertThat(found("imagenes")).containsExactly("Test Imágenes");
+        assertThat(found("CANCION")).containsExactly("Canción de cuna");
+        assertThat(found("imgaenes")).containsExactly("Test Imágenes");
+        assertThat(found("cuna inexistente cancion")).containsExactly("Canción de cuna");
+    }
+
+    @Test
+    void search_withoutMatches_suggestsLatestPosts() {
+        post("Uno", "x", 1);
+        post("Dos", "x", 2);
+        flushAndClear();
+
+        var result = postService.getPosts(null, null, "zzzzzz", 3, 12);
+
+        assertThat(result.suggestions()).isTrue();
+        assertThat(result.page()).isZero();
+        assertThat(result.items()).extracting(PostSummaryDto::getTitle).containsExactly("Dos", "Uno");
+        assertThat(postService.getPosts(null, null, "uno", 0, 12).suggestions()).isFalse();
+    }
+
+    @Test
+    void search_paginatesInRelevanceOrder() {
+        post("Disco uno", "x", 1);
+        post("Disco dos", "x", 2);
+        post("Otro", "x", 3).setTag("disco");
+        flushAndClear();
+
+        var second = postService.getPosts(null, null, "disco", 1, 2);
+
+        assertThat(second.items()).extracting(PostSummaryDto::getTitle).containsExactly("Otro");
+        assertThat(second.totalItems()).isEqualTo(3);
+        assertThat(second.totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void photos_comeFromPublicPostsOfTheSection_withCaptions() {
+        Post p = post("Álbum", "fotografia", 2);
+        p.setBody("<figure class=\"cas-figure\"><img src=\"/media/a.jpg\"><figcaption>Mar &amp; cielo</figcaption></figure>"
+                + "<p>x<img src=\"https://e.org/b.jpg?w&#61;1\"><img src=\"data:image/png;base64,AAAA\"></p>");
+        p.setCoverImageUrl("/media/cover.jpg");
+        image(p, "/media/a.jpg", 0);
+        p.getMedia().add(PostMedia.builder().post(p).url("/media/c.jpg").mediaType("IMAGE").position(-1).build());
+        post("Solo portada", "fotografia", 1).setCoverImageUrl("/media/solo.jpg");
+        post("Otra sección", "music", 3).setCoverImageUrl("/media/no.jpg");
+        postRepository.save(Post.builder().title("Borrador").category("fotografia").coverImageUrl("/media/draft.jpg")
+                .status(PostStatus.DRAFT).build());
+        flushAndClear();
+
+        var result = postService.getPhotos("fotografia", 0, 12);
+
+        assertThat(result.items()).extracting(PhotoDto::url).containsExactly(
+                "/media/a.jpg", "https://e.org/b.jpg?w=1", "/media/c.jpg", "/media/solo.jpg");
+        assertThat(result.items().get(0).caption()).isEqualTo("Mar & cielo");
+        assertThat(result.totalItems()).isEqualTo(2);
+    }
+
+    @Test
+    void photoEntry_keepsItsSettingsAndPhotos_andCanBeEdited() {
+        var photos = List.of(
+                com.culturaalsur.dto.PostMediaDto.builder().url("/media/b.jpg").mediaType("IMAGE").position(1).caption("Dos").build(),
+                com.culturaalsur.dto.PostMediaDto.builder().url("/media/a.jpg").mediaType("IMAGE").position(0).build());
+        var created = postService.createPost(new com.culturaalsur.dto.CreatePostRequest("Álbum", "Intro", null, null,
+                "fotografia", null, photos, "PUBLISHED", null,
+                new com.culturaalsur.dto.PhotoSettings("GRID", false, true)), author.getUsername());
+        flushAndClear();
+
+        assertThat(postService.getPost(created.getId(), false).getPhoto())
+                .isEqualTo(new com.culturaalsur.dto.PhotoSettings("GRID", false, true));
+        assertThat(postService.getPhotos("fotografia", 0, 12).items()).extracting(PhotoDto::url)
+                .containsExactlyInAnyOrder("/media/a.jpg", "/media/b.jpg");
+
+        var article = postService.updatePost(created.getId(), new com.culturaalsur.dto.CreatePostRequest(
+                "Álbum", "Intro", null, null, "fotografia", null, photos, "PUBLISHED", null));
+        assertThat(article.getPhoto()).isNull();
     }
 
     @Test
@@ -243,7 +313,7 @@ class PostListQueryTest {
         assertThat(postService.getPosts(null, null, 0, 10).items()).extracting(PostSummaryDto::getTitle)
                 .containsExactly("Live");
         assertThat(postService.getPosts("music", null, 0, 10).items()).hasSize(1);
-        assertThat(postService.getPosts(null, null, "d", 0, 10).items()).isEmpty();
+        assertThat(found("draft scheduled")).containsExactly("Live");
         assertThat(postService.getRelated(live.getId(), 3)).isEmpty();
         assertThatThrownBy(() -> postService.getPostBySlug("draft", false))
                 .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);

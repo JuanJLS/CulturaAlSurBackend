@@ -50,6 +50,18 @@ public class Post {
     @Column(length = 50)
     private String tag;
 
+    // Photo entries only (null layout = ordinary article): how the page shows the photos.
+    @Column(name = "photo_layout", length = 12)
+    private String photoLayout;
+
+    @Column(name = "photo_captions", nullable = false)
+    @Builder.Default
+    private boolean photoCaptions = true;
+
+    @Column(name = "photo_dark", nullable = false)
+    @Builder.Default
+    private boolean photoDark = false;
+
     @Column(name = "created_at", nullable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
