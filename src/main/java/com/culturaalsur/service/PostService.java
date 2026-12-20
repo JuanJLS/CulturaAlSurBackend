@@ -11,8 +11,11 @@ import com.culturaalsur.repository.AppUserRepository;
 import com.culturaalsur.repository.CommentRepository;
 import com.culturaalsur.repository.PostMediaRepository;
 import com.culturaalsur.repository.PostRepository;
+import com.culturaalsur.repository.SiteSectionRepository;
 import com.culturaalsur.util.PlainText;
 import com.culturaalsur.util.PostHtmlSanitizer;
+import com.culturaalsur.util.PostPhotos;
+import com.culturaalsur.util.SearchRanker;
 import com.culturaalsur.util.Slugs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +35,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +47,7 @@ public class PostService {
     private final AppUserRepository userRepository;
     private final PostMediaRepository postMediaRepository;
     private final CommentRepository commentRepository;
+    private final SiteSectionRepository sectionRepository;
 
     /** Largest page the list endpoint serves, whatever the client asks for. */
     public static final int MAX_PAGE_SIZE = 50;
@@ -66,8 +72,9 @@ public class PostService {
 
     /**
      * As {@link #getPosts(String, String, int, int)}, or, when {@code query} has
-     * text, the posts whose title or abstract contain it (case-insensitive);
-     * a search ignores the category and tag filters.
+     * text, the posts that match it, most relevant first (see {@link SearchRanker});
+     * when none does, the latest posts, marked as suggestions. A search ignores
+     * the category and tag filters.
      */
     @Transactional(readOnly = true)
     public PageDto<PostSummaryDto> getPosts(String category, String tag, String query, int page, int size) {
@@ -77,7 +84,7 @@ public class PostService {
         Instant now = Instant.now();
         Page<Post> posts;
         if (StringUtils.hasText(query)) {
-            posts = postRepository.search(likePattern(query), now, pageable);
+            return search(query, now, pageable);
         } else if (StringUtils.hasText(category)) {
             posts = postRepository.findPublicByCategory(category, now, pageable);
         } else if (StringUtils.hasText(tag)) {
@@ -86,6 +93,22 @@ public class PostService {
             posts = postRepository.findPublic(now, pageable);
         }
         return toPage(posts);
+    }
+
+    /**
+     * The photos of a section's public posts, newest post first. Pages count
+     * posts, not photos: {@code size} posts give all their photos.
+     */
+    @Transactional(readOnly = true)
+    public PageDto<PhotoDto> getPhotos(String category, int page, int size) {
+        Page<Post> posts = postRepository.findPublicByCategory(category, Instant.now(),
+                PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, MAX_PAGE_SIZE), NEWEST_FIRST));
+        List<PhotoDto> photos = posts.getContent().stream()
+                .flatMap(post -> PostPhotos.of(post).entrySet().stream().map(photo -> new PhotoDto(
+                        photo.getKey(), photo.getValue(), post.getId(), post.getSlug(), post.getTitle())))
+                .toList();
+        return new PageDto<>(photos, posts.getNumber(), posts.getSize(),
+                posts.getTotalElements(), posts.getTotalPages());
     }
 
     /** Admin list: every post including drafts and scheduled ones, newest created first. */
@@ -100,23 +123,35 @@ public class PostService {
                 posts.getTotalElements(), posts.getTotalPages());
     }
 
-    /** Longest search text used; anything after it is ignored. */
-    static final int MAX_QUERY_LENGTH = 100;
+    private PageDto<PostSummaryDto> search(String query, Instant now, Pageable pageable) {
+        SearchRanker ranker = new SearchRanker(query);
+        Map<String, String> sectionNames = sectionRepository.findAll().stream().collect(Collectors.toMap(
+                s -> s.getSlug(), s -> s.getSlug() + " " + s.getNameEs() + " " + s.getNameEn()));
 
-    /**
-     * "%text%" for PostRepository.search: lower-case, accents folded as the query
-     * folds the columns, and LIKE's own wildcards escaped ('!' is the escape).
-     */
-    static String likePattern(String query) {
-        String q = query.trim().toLowerCase();
-        if (q.length() > MAX_QUERY_LENGTH) q = q.substring(0, MAX_QUERY_LENGTH);
-        StringBuilder folded = new StringBuilder(q.length());
-        for (char c : q.toCharArray()) {
-            int i = PostRepository.ACCENTED.indexOf(c);
-            folded.append(i >= 0 ? PostRepository.FOLDED.charAt(i) : c);
+        record Hit(Long id, int score) {
         }
-        q = folded.toString();
-        return "%" + q.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        // The sort is stable, so equally relevant posts stay newest first.
+        List<Long> ids = postRepository.findSearchCandidates(now).stream()
+                .map(c -> new Hit(c.id(), ranker.score(c.title(), c.tag(),
+                        sectionNames.getOrDefault(c.category(), c.category()), c.abstractText(), c.body())))
+                .filter(h -> h.score() > 0)
+                .sorted(Comparator.comparingInt(Hit::score).reversed())
+                .map(Hit::id)
+                .toList();
+
+        if (ids.isEmpty()) {
+            Page<Post> latest = postRepository.findPublic(now, PageRequest.of(0, pageable.getPageSize(), NEWEST_FIRST));
+            return new PageDto<>(toSummaries(latest.getContent()), 0, pageable.getPageSize(),
+                    latest.getNumberOfElements(), latest.hasContent() ? 1 : 0, true);
+        }
+
+        int from = (int) Math.min(pageable.getOffset(), ids.size());
+        List<Long> pageIds = ids.subList(from, Math.min(from + pageable.getPageSize(), ids.size()));
+        Map<Long, Post> byId = postRepository.findByIdIn(pageIds).stream()
+                .collect(Collectors.toMap(Post::getId, Function.identity()));
+        return new PageDto<>(toSummaries(pageIds.stream().map(byId::get).toList()),
+                pageable.getPageNumber(), pageable.getPageSize(), ids.size(),
+                (int) Math.ceil((double) ids.size() / pageable.getPageSize()));
     }
 
     /**
@@ -206,6 +241,7 @@ public class PostService {
                 .author(author)
                 .build();
         applyPublication(post, req);
+        applyPhotoSettings(post, req);
 
         if (req.getMedia() != null) {
             req.getMedia().forEach(m -> {
@@ -244,6 +280,7 @@ public class PostService {
         post.setCoverImageUrl(blankToNull(req.getCoverImageUrl()));
         post.setCategory(req.getCategory() != null ? req.getCategory() : "general");
         post.setTag(req.getTag());
+        applyPhotoSettings(post, req);
 
         post.getMedia().clear();
 
@@ -290,6 +327,14 @@ public class PostService {
         } else if (status == PostStatus.PUBLISHED && post.getPublishedAt() == null) {
             post.setPublishedAt(Instant.now());
         }
+    }
+
+    /** A request without photo settings is an ordinary article. */
+    private static void applyPhotoSettings(Post post, CreatePostRequest req) {
+        PhotoSettings photo = req.getPhoto();
+        post.setPhotoLayout(photo != null ? photo.layout() : null);
+        post.setPhotoCaptions(photo == null || photo.captions());
+        post.setPhotoDark(photo != null && photo.dark());
     }
 
     // ---- Private mapping helpers ----
@@ -349,6 +394,8 @@ public class PostService {
                 .authorUsername(post.getAuthor() != null
                         ? post.getAuthor().getUsername() : "Anonymous")
                 .media(post.getMedia().stream().map(this::toMediaDto).toList())
+                .photo(post.getPhotoLayout() == null ? null
+                        : new PhotoSettings(post.getPhotoLayout(), post.isPhotoCaptions(), post.isPhotoDark()))
                 .readingMinutes(PlainText.readingMinutes(post.getBody()))
                 .comments(post.getComments().stream()
                         .filter(c -> c.getStatus() == CommentStatus.APPROVED)
