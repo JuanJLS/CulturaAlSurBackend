@@ -29,5 +29,6 @@ public class PostDetailDto {
     private String authorUsername;
     private int readingMinutes;      // estimated reading time
     private List<PostMediaDto> media;
+    private PhotoSettings photo;      // photo entries only, else null
     private List<CommentDto> comments;
 }
