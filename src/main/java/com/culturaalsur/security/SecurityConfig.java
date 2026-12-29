@@ -56,6 +56,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/posts/**").permitAll()
                         // Public read access to the site sections (home menu, side bar)
                         .requestMatchers(HttpMethod.GET, "/api/sections", "/api/sections/**").permitAll()
+                        // The analytics ID, needed by the consent banner
+                        .requestMatchers(HttpMethod.GET, "/api/settings/analytics").permitAll()
                         // Uploaded images (public, immutable files)
                         .requestMatchers(HttpMethod.GET, "/media/**").permitAll()
                         // Comments: readers may comment without an account (moderated;
